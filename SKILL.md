@@ -1,6 +1,6 @@
 ---
 name: showtime
-description: Create, revise or review Showtime app demos, iPhone UI animations and storyboards on CPU, including headless Linux. Use real footage, app screenshots, editable UI layers or explicitly requested Simulator capture.
+description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. Use real footage, app screenshots, editable UI layers or explicitly requested Simulator capture.
 ---
 
 # showtime
@@ -28,7 +28,8 @@ Ask one question at a time, in the conversation language. Treat information alre
 ## Defaults and boundaries
 
 - Record the simulator at its native cadence. Watch scrolls and transitions at normal speed. Retake if the captured motion visibly stutters.
-- Let the approved scenario determine the length. Deliver a 1920×1920, constant-60-fps MP4 with a readable result and a loop. No editorial titles or captions; app text stays visible. Different requested formats require checking backend support.
+- Let the approved scenario determine the length. Always produce a 1920×1920, constant-60-fps MP4 master with a readable result and a loop. Deliver MP4 by default. No editorial titles or captions; app text stays visible.
+- For a requested GIF, use `scripts/showtime_gif.py export MASTER.mp4 OUTPUT.gif` and follow [mobile GIF checks](docs/visual-acceptance.md#mobile-gif). Keep 1920×1920 by default. Do not silently shrink for file size or deliver a preview as the final animation. Check the narrowest on-screen UI throughout a zoom. Inspect the actual GIF at phone size. Deliver the requested format and keep the master for future exports.
 - Write the review copy of the user’s scenario, the saved scenario and on-screen content in English unless explicitly requested otherwise. Set `content.language` accordingly in both manifests. Explanations outside the scenario follow the user's conversation language.
 - Scenario approval authorizes production within that story. Prepared materials still require internal review and evidence, not a second user decision. A direct correction request authorizes that scope; repeat affected checks before delivering the revised finished video. Never mark unseen materials as user-reviewed.
 - The first video sent to the user must meet the same requirements as every later delivery: complete content, tap indicators, timing, framing and full technical and visual checks. Keep technical rehearsals internal. Fix failed checks before sending; if a required check cannot be completed, report the blocker rather than offering an unchecked preview for approval. Reuse a passing take or export; do not repeat it just to rename it “final”.

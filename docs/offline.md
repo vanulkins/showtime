@@ -12,6 +12,8 @@ Use this route by default. It runs locally on the host that has the files. A tex
 
 ## Commands
 
+For GIF delivery keep the verified MP4 and use [the mobile GIF exporter and checks](visual-acceptance.md#mobile-gif).
+
 From the repository root with its Python environment active, choose writable paths outside the skill.
 
 ```sh

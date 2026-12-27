@@ -76,6 +76,8 @@ Outputs: `edited-capture.mp4`, `events.json`, `edit-timeline.json`, `edit-review
 
 ## Export
 
+For GIF delivery keep the verified MP4 and use [the mobile GIF exporter and checks](visual-acceptance.md#mobile-gif).
+
 ```bash
 python3 "$SHOWTIME/scripts/compose_pilot.py" --config "$RUN_DIR/profile.json" --work-dir "$RUN_DIR/render-work" render --capture "$RUN_DIR/edit/edited-capture.mp4" --events "$RUN_DIR/edit/events.json" --output "$RUN_DIR/showtime.mp4"
 python3 "$SHOWTIME/scripts/render_quality.py" "$RUN_DIR/showtime.mp4" --render-report "$RUN_DIR/showtime.render.json" --report "$RUN_DIR/render-quality.json"
