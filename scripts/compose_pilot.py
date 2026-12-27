@@ -482,7 +482,7 @@ def render(args, config, directory):
         py = sy + event["y"]/coord_h*scaled_h - crop_y
         sequence = tap_sequence
         sequence_start = tap["start_number"]
-        if hold_frames:
+        if hold_frames and not getattr(args, "server", False):
             sequence = write_derived_sequence(sequence, sequence_start, frame_map, directory / f"hold-{n}")
             sequence_start = 0
         inputs += ["-framerate", str(tap["fps"]), "-start_number", str(sequence_start), "-i", sequence]
@@ -531,21 +531,24 @@ def render(args, config, directory):
                     f"[1:v][masked]overlay={sx}:{sy}:shortest=1[scene]",
                     "[scene][3:v]overlay=0:0:shortest=1,format=yuv420p[out]"]
     server = getattr(args, "server", False)
-    if server:
-        # Cap each decoder independently, including looping PNG inputs.
-        inputs = [part for arg in inputs for part in
-                  (["-threads", "1", arg] if arg == "-i" else [arg])]
-    graph = directory / "last-render.ffgraph"
-    graph.write_text(";\n".join(filters)+"\n")
+    if not server:
+        graph = directory / "last-render.ffgraph"
+        graph.write_text(";\n".join(filters)+"\n")
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists() and any(output.samefile(path) for path in [args.capture]):
         raise ValueError("Choose an output path different from the source video")
     with tempfile.TemporaryDirectory(dir=output.parent) as staging:
         candidate = Path(staging) / output.name
-        run(inputs+["-filter_complex_threads", "1" if server else "2", "-filter_complex", ";".join(filters), "-map", "[out]", "-an", "-t", str(duration), "-frames:v", str(expected_frames), "-r", str(fps), "-c:v", "libx264", "-preset", args.preset, "-crf", str(args.crf),
-                    *(["-threads", "1", "-x264-params", "rc-lookahead=12"] if server else []),
-                    "-movflags", "+faststart", str(candidate)])
+        if server:
+            import server_stage
+            server_stage.compose(args, config, directory, candidate, g, (scaled_w, scaled_h),
+                                 (crop_x, crop_y), expected_frames, event_report, tap_sequence, tap_width)
+        else:
+            run(inputs+["-filter_complex_threads", "2", "-filter_complex", ";".join(filters),
+                        "-map", "[out]", "-an", "-t", str(duration), "-frames:v", str(expected_frames),
+                        "-r", str(fps), "-c:v", "libx264", "-preset", args.preset, "-crf", str(args.crf),
+                        "-movflags", "+faststart", str(candidate)])
         quality = audit_delivery(candidate)
         if quality["passed"] and event_report:
             audit_tap_rings(candidate, {"sequence": tap_sequence, "start_number": tap["start_number"], "width": tap_width,
@@ -558,6 +561,7 @@ def render(args, config, directory):
         report = {"capture":str(Path(args.capture).resolve()),"capture_sha256":sha256(args.capture),"capture_start":args.capture_start,"duration":duration,"output":str(output.resolve()),"geometry":g,"source_size":[source_w,source_h],"scaled_size":[scaled_w,scaled_h],"crop_offset":[crop_x,crop_y],"events":event_report,"profile_check":profile_check,"tap":{"sequence":tap_sequence,"start_number":tap["start_number"],"fps":tap["fps"],"frames":tap["frames"],"width":tap_width,"blur":blur,"timing_stretched":False},"output_probe":probe(candidate)}
         report["layout"] = config.get("layout")
         report["quality"] = quality
+        report["engine"] = "server" if server else "ffmpeg"
         report["tap"]["tint_rgb"] = tap.get("tint_rgb", monochrome_rgb)
         report["tap"].update({"overlay_space": "stage" if stage_taps else "screen", "backdrop_sigma": backdrop_sigma, "backdrop_mask": "native_ring_alpha_normalized_to_peak" if backdrop_sigma else None, "maximum_diameter_fraction": tap.get("maximum_diameter_fraction"), "monochrome_rgb": monochrome_rgb, "spatial_resampling": "alpha_8bit_bilinear_with_validated_constant_rgb" if monochrome_rgb is not None else "premultiplied_16bit_bilinear_with_8bit_conversion_rounding", "temporal_resampling": "original entry/release frames at original fps; long press repeats the contact frame"})
         if args.events:
@@ -565,6 +569,8 @@ def render(args, config, directory):
         if taps:
             report["tap"]["frame_sha256"] = {str(index):sha256(tap_sequence % index) for index in range(tap["start_number"], tap["start_number"]+tap["frames"])}
         report["provenance"] = {str(path):sha256(path) for path in (Path(__file__), args.config, Path(config["device"]["source"]), Path(config["background"]["source"]))}
+        if server:
+            report["provenance"][str(server_stage.__file__)] = sha256(server_stage.__file__)
         if config["background"].get("pattern"):
             pattern = Path(config["background"]["pattern"])
             report["provenance"][str(pattern)] = sha256(pattern)
