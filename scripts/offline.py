@@ -3,7 +3,7 @@
 import argparse
 import json
 import math
-
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -107,7 +107,7 @@ def encode(scene, target):
     """Stream native-size RGB exactly once. Avoid a PNG spool and lossy intermediate."""
     w, h = scene.size
     command = ["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", "rgb24",
-               "-s", f"{w}x{h}", "-framerate", "60", "-i", "pipe:0", "-an", "-c:v",
+               "-thread_queue_size", "1", "-s", f"{w}x{h}", "-framerate", "60", "-i", "pipe:0", "-an", "-c:v",
                "libx264rgb", "-preset", "ultrafast", "-crf", "0", "-threads", "1",
                "-movflags", "+faststart", str(target)]
     with subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
@@ -142,11 +142,16 @@ def render(path, out):
         tmp.rename(out)
     if scene:
         source = out/"screen.mp4"
-    subprocess.run([sys.executable, str(ROOT/"scripts/compose_pilot.py"),
+    # Release the image cache and allocator before starting the final stage.
+    command = [sys.executable, str(ROOT/"scripts/compose_pilot.py"),
                     "--config", str(out/"profile.json"), "--work-dir", str(out/"stage"),
                     "render", "--server", "--capture", str(source), "--duration",
                     str(plan["frames"]/60), "--events", str(out/"events.json"),
-                    "--output", str(out/"showtime.mp4"), "--crf", "16"], check=True)
+                    "--output", str(out/"showtime.mp4"), "--crf", "15"]
+    if os.name == "posix":
+        os.execv(sys.executable, command)
+    else:
+        subprocess.run(command, check=True)
 
 
 def main():

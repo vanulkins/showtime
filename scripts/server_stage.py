@@ -60,13 +60,13 @@ def compose(args, config, directory, candidate, geometry, scaled, offset, frames
     vf = (f"trim=start={args.capture_start},setpts=PTS-STARTPTS,fps=60,"
           f"scale={scaled[0]}:{scaled[1]}:flags=lanczos,format=rgb24,"
           f"crop={w}:{h}:{offset[0]}:{offset[1]},setsar=1")
-    common = ["ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1", "-threads", "1"]
+    common = ["ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "1", "-threads", "1", "-thread_queue_size", "1"]
     read = common + ["-i", str(args.capture), "-map", "0:v:0", "-vf", vf, "-an",
                      "-frames:v", str(frames), "-pix_fmt", "rgb24", "-threads", "1", "-f", "rawvideo", "-"]
     write = common + ["-f", "rawvideo", "-s", f"{base.width}x{base.height}", "-pix_fmt", "rgb24",
                       "-framerate", "60", "-i", "pipe:0", "-an", "-c:v", "libx264", "-threads", "1",
                       "-preset", args.preset, "-crf", str(args.crf), "-pix_fmt", "yuv420p",
-                      "-x264-params", "rc-lookahead=6:ref=2:bframes=2", "-movflags", "+faststart", str(candidate)]
+                      "-tune", "zerolatency", "-refs", "2", "-movflags", "+faststart", str(candidate)]
     previous = clean = cached = None
     with subprocess.Popen(read, stdout=subprocess.PIPE) as decoder, \
             subprocess.Popen(write, stdin=subprocess.PIPE) as encoder:
