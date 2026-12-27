@@ -1,7 +1,11 @@
 """Shared media/file operations, independent of historical pilot timelines."""
 
 from contextlib import contextmanager
-import fcntl
+import os
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 import hashlib
 import tempfile
 import json
@@ -14,7 +18,11 @@ def file_lock(path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.name == "nt":
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
 

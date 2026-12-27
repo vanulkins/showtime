@@ -1,0 +1,12 @@
+*
+!requirements.txt
+!assets
+assets/examples/
+!scripts
+!tests
+!examples
+!profiles
+!docs
+!SKILL.md
+!README.md
+**/__pycache__/

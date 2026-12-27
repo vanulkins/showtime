@@ -222,18 +222,24 @@ def mesh_background(config, directory):
     colors = np.array([[int(c[i:i+2], 16) for i in (1, 3, 5)] for c in bg["palette"]], dtype=np.float32)
     # Exact spatial mixing formula from Portfolio; rendered at delivery resolution.
     positions = [(0.8, 0.9), (0.35, 0.75), (0.2, 0.1), (0.65, 0.25)]
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    dx, dy = xx/w-0.5, yy/h-0.5
-    theta = (0.35 * np.sqrt(dx*dx + dy*dy))**2 * 6.4
-    px = np.clip(0.5 + dx*np.cos(theta) - dy*np.sin(theta), 0, 1)
-    py = np.clip(0.5 + dx*np.sin(theta) + dy*np.cos(theta), 0, 1)
-    total = np.zeros((h, w), dtype=np.float32)
-    mixed = np.zeros((h, w, 3), dtype=np.float32)
-    for color, (x, y) in zip(colors, positions):
-        weight = np.maximum(0, 0.92 - np.sqrt((px-x)**2 + (py-y)**2))**3
-        total += weight
-        mixed += weight[:, :, None] * color
-    mixed /= np.maximum(total[:, :, None], 1e-9)
+    # Bound temporary arrays without changing any pixel coordinates or weights.
+    image = np.empty((h, w, 3), dtype=np.float32)
+    for row in range(0, h, 64):
+        stop = min(row + 64, h)
+        yy, xx = np.mgrid[row:stop, 0:w].astype(np.float32)
+        dx, dy = xx/w-0.5, yy/h-0.5
+        theta = (0.35 * np.sqrt(dx*dx + dy*dy))**2 * 6.4
+        px = np.clip(0.5 + dx*np.cos(theta) - dy*np.sin(theta), 0, 1)
+        py = np.clip(0.5 + dx*np.sin(theta) + dy*np.cos(theta), 0, 1)
+        total = np.zeros((stop-row, w), dtype=np.float32)
+        mixed = np.zeros((stop-row, w, 3), dtype=np.float32)
+        for color, (x, y) in zip(colors, positions):
+            weight = np.maximum(0, 0.92 - np.sqrt((px-x)**2 + (py-y)**2))**3
+            total += weight
+            mixed += weight[:, :, None] * color
+        mixed /= np.maximum(total[:, :, None], 1e-9)
+        image[row:stop] = mixed
+    mixed = image
     pattern = bg.get("pattern")
     if pattern and bg.get("pattern_opacity", 0) > 0:
         raster = directory / "pattern-mask.png"
@@ -524,6 +530,11 @@ def render(args, config, directory):
         filters += [f"[screen{len(taps)}][2:v]alphamerge[masked]",
                     f"[1:v][masked]overlay={sx}:{sy}:shortest=1[scene]",
                     "[scene][3:v]overlay=0:0:shortest=1,format=yuv420p[out]"]
+    server = getattr(args, "server", False)
+    if server:
+        # Cap each decoder independently, including looping PNG inputs.
+        inputs = [part for arg in inputs for part in
+                  (["-threads", "1", arg] if arg == "-i" else [arg])]
     graph = directory / "last-render.ffgraph"
     graph.write_text(";\n".join(filters)+"\n")
     output = Path(args.output)
@@ -532,7 +543,9 @@ def render(args, config, directory):
         raise ValueError("Choose an output path different from the source video")
     with tempfile.TemporaryDirectory(dir=output.parent) as staging:
         candidate = Path(staging) / output.name
-        run(inputs+["-filter_complex_threads", "2", "-filter_complex", ";".join(filters), "-map", "[out]", "-an", "-t", str(duration), "-frames:v", str(expected_frames), "-r", str(fps), "-c:v", "libx264", "-preset", args.preset, "-crf", str(args.crf), "-movflags", "+faststart", str(candidate)])
+        run(inputs+["-filter_complex_threads", "1" if server else "2", "-filter_complex", ";".join(filters), "-map", "[out]", "-an", "-t", str(duration), "-frames:v", str(expected_frames), "-r", str(fps), "-c:v", "libx264", "-preset", args.preset, "-crf", str(args.crf),
+                    *(["-threads", "1", "-x264-params", "rc-lookahead=12"] if server else []),
+                    "-movflags", "+faststart", str(candidate)])
         quality = audit_delivery(candidate)
         if quality["passed"] and event_report:
             audit_tap_rings(candidate, {"sequence": tap_sequence, "start_number": tap["start_number"], "width": tap_width,
@@ -628,6 +641,7 @@ def main():
     p.add_argument("--preview", type=Path)
     p.add_argument("--layout", choices=PRODUCT_LAYOUTS + ("full-device", "reference-crop", "media-spoilers-crop"))
     p = sub.add_parser("render", help="Composite actual recording with explicit gesture events")
+    p.add_argument("--server", action="store_true", help="Limit FFmpeg decoder, filter and x264 workers for small hosts")
     p.add_argument("--capture", required=True)
     p.add_argument("--layout", choices=PRODUCT_LAYOUTS + ("full-device", "reference-crop", "media-spoilers-crop"))
     p.add_argument("--events", required=True, help="Edited gesture events; an explicit empty list only for a scene without taps")

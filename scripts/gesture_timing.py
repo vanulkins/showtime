@@ -19,8 +19,8 @@ def gesture_frame_map(event, frame_count, anchor_frame, fps=60):
     duration = event.get("hold_seconds")
     if (isinstance(duration, bool) or not isinstance(duration, (float, int))
             or not math.isfinite(duration) or not 0 < duration <= 60):
-        raise ValueError("For a hold, set hold_seconds to the measured contact duration (over 0 and up to 60 seconds)")
-    if event.get("hold_timing") not in ("hid_dispatch_estimate", "observed", "measured"):
+        raise ValueError("For a hold, set hold_seconds to the contact duration (over 0 and up to 60 seconds)")
+    if event.get("hold_timing") not in ("hid_dispatch_estimate", "observed", "measured", "planned"):
         raise ValueError("For a hold, set hold_timing to the source of the contact measurement")
     count = round(duration * fps)
     if count < 1:

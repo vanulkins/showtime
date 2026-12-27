@@ -197,7 +197,7 @@ def audit_render(path):
         report["output_sha256"] = _file_sha256(path)
         report["output_bytes"] = before.st_size
         completed = subprocess.run([
-            "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-show_frames",
+            "ffprobe", "-v", "error", "-threads", "1", "-select_streams", "v:0", "-show_streams", "-show_frames",
             "-show_entries", "stream=codec_name,width,height,r_frame_rate,avg_frame_rate,time_base,duration,duration_ts,nb_frames:frame=best_effort_timestamp,best_effort_timestamp_time,duration,duration_time,pkt_duration,pkt_duration_time",
             "-of", "json", str(path),
         ], check=True, capture_output=True, text=True, timeout=180)
@@ -325,7 +325,7 @@ def _audit_format(path, report):
 
 
 def _decode_gray(path, size=CONTENT_SIZE):
-    command = ["ffmpeg", "-v", "error", "-i", str(path),
+    command = ["ffmpeg", "-v", "error", "-threads", "1", "-filter_threads", "1", "-i", str(path),
                "-vf", f"scale={size}:{size}:flags=area,format=gray", "-f", "rawvideo", "-"]
     raw = subprocess.run(command, check=True, capture_output=True, timeout=600).stdout
     return np.frombuffer(raw, np.uint8).reshape(-1, size, size).astype(np.int16)
@@ -347,7 +347,7 @@ def _audit_content(path, report):
 
 def _decode_rgb_crop(path, frame, box):
     width, height = box[2] - box[0], box[3] - box[1]
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf",
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-threads", "1", "-filter_threads", "1", "-i", str(path), "-vf",
                           f"select=eq(n\\,{frame}),format=rgb24,crop={width}:{height}:{box[0]}:{box[1]}",
                           "-vsync", "0", "-frames:v", "1", "-f", "rawvideo", "-"],
                          check=True, capture_output=True, timeout=600).stdout
