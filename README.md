@@ -10,6 +10,10 @@
 | Скриншоты, макеты, PNG-слои | Исходные пиксели в статичных состояниях. Между ними агент строит движение. |
 | Только промпт или исходный код | Редактируемый прототип с программной отрисовкой. Сходство с конкретной версией iOS нужно проверять по референсу. |
 
+[![Три кадра демонстрации Trails с сервера](examples/trails/preview.jpg)](examples/trails/showtime.mp4)
+
+[Ролик Trails](examples/trails/showtime.mp4) · [Ролик с клавиатурой](examples/reminders/showtime.mp4) · [Результаты проверки и разбор двух исходных проектов](docs/server-test.md)
+
 ## Установка на Linux
 
 Нужны Git, Python 3.10–3.12 с venv, FFmpeg с libx264 и libx264rgb, ffprobe. Если на системе только Python 3.14, используйте `uv venv --python 3.12 .venv` и `uv pip install --python .venv/bin/python -r requirements.txt` вместо двух шагов с venv и pip.
@@ -33,6 +37,8 @@ python3 -m venv .venv
 ```
 
 Откройте `outputs/take-01/showtime.mp4`. Первый скрипт создаёт слои и сценарий. Меняйте их без пересборки проекта. Для новой версии укажите свободную папку вывода. Пример Trails целиком нарисован кодом, включая пейзажи.
+
+Для примера с клавиатурой, набором текста и нижним кадрированием замените `examples/trails/build.py` на [examples/reminders/build.py](examples/reminders/build.py) и используйте новые каталоги сцены и экспорта.
 
 ### Вариант с Docker
 

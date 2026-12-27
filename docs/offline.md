@@ -64,7 +64,7 @@ An example with two screenshots follows. The second screen enters from the right
 
 - Start from about 72 settled frames for a simple control, 96 for a dense menu and 150 for a result. Extend to match reading needs. Include the anticipation of the next touch in this time. Delay the response a few frames after contact for a release-triggered action. Match recorded behavior when available.
 - For a sheet, use a separate dim layer and rounded content on top. Animate the panel from the bottom in 30–42 frames. Keep the underlying app visible. For a shared image, remove the old copy before moving it, interpolate bounds and radius and animate labels and controls independently. Use a sequence for changing content. Keep fixed chrome outside moving content.
-- For text, generate actual consecutive field states, one grapheme per PNG, with `every:2` for 30 characters/s. Avoid splitting compound emoji. Omit the caret during input and restore it in the final state. Do not animate the keyboard. For a real recording with inaccurate key feedback request a clean source when required.
+- For text, see [Reminders](../examples/reminders/build.py). Generate actual consecutive field states, one grapheme per PNG, with `every:2` for 30 characters/s. Avoid splitting compound emoji. Omit the caret during input and restore it in the final state. Do not animate the keyboard. For a real recording with inaccurate key feedback request a clean source when required.
 - To compare to a reference, align contact, release, first response and settled state separately. Inspect stationary frames at native scale and compare glyph baselines, safe areas and colors. Check moving edges and trajectories frame by frame. A technical pass cannot prove UIKit fidelity.
 
 ## Storage and reuse
