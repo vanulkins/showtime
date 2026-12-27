@@ -20,6 +20,8 @@ def build(destination):
                "docs/install.md", "docs/preparation.md", "docs/showtime-execution.md", "docs/review-workflow.md",
                "docs/visual-acceptance.md", "profiles/telegram-product.json",
                "scripts/simulator/typing-driver.m"]
+    sources.extend(["assets/examples/attach-menu-duck.mp4", "docs/offline.md", "examples/trails/build.py", "assets/inter/Inter.ttf",
+                    "assets/inter/OFL.txt", "Dockerfile", ".dockerignore"])
     for path in sorted((ROOT / "scripts").glob("*.py")):
         if path.name not in {"edit_pilot.py", "tap-soften.py", "tap-white-variant.py"}:
             sources.append(path.relative_to(ROOT))

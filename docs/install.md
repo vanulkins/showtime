@@ -1,4 +1,6 @@
-# Install showtime
+The default installation is [offline](../README.md). Follow this page only for explicit native iOS capture.
+
+# Optional Simulator installation
 
 Use a Mac with [Homebrew](https://brew.sh), Xcode, and an AI agent that can read the showtime and app directories and run local commands. Install an iOS Simulator runtime in Xcode and run your app on an iPhone simulator before recording.
 
@@ -8,7 +10,7 @@ Run these commands in Terminal. They install FFmpeg and its ffprobe tool, Python
 
 ```sh
 brew install ffmpeg python@3.12 cameroncooke/axe/axe
-git clone https://github.com/mishanaer/showtime.git ~/showtime
+git clone https://github.com/vanulkins/showtime.git ~/showtime
 cd ~/showtime
 "$(brew --prefix python@3.12)/bin/python3.12" -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt

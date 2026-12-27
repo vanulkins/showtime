@@ -39,7 +39,8 @@ class RecordPreviewTests(unittest.TestCase):
              mock.patch.object(RECORDER, "check_review_gate", return_value=review, side_effect=error) as gate, \
              mock.patch.object(RECORDER.subprocess, "Popen", return_value=process) as popen, \
              mock.patch.object(RECORDER.signal, "signal"), \
-             mock.patch.object(RECORDER.time, "clock_gettime_ns", return_value=1_000_000_000):
+             mock.patch.object(RECORDER.time, "CLOCK_UPTIME_RAW", 8, create=True), \
+             mock.patch.object(RECORDER.time, "clock_gettime_ns", return_value=1_000_000_000, create=True):
             try:
                 RECORDER.main()
             except SystemExit as exception:
