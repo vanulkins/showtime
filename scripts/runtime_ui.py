@@ -285,98 +285,112 @@ def acquire(checkout, route, out, renderer=None):
             if target in ("static", "web")
             else snapshots(checkout, revision, route, folder, renderer)
         )
-        names = [s["name"] for s in route["states"]]
-        if [s["name"] for s in observed] != names:
-            raise ValueError("Incomplete capture")
-        run = folder / "run"
-        screens = []
-        for row, name in zip(observed, names):
-            path = folder / (name + ".png")
-            with Image.open(path) as im:
-                expected = tuple(v * scale for v in viewport)
-                if (
-                    target in ("static", "web")
-                    and im.format == "PNG"
-                    and im.width == expected[0]
-                    and abs(im.height - expected[1]) == 1
-                ):
-                    # Chromium rounds CSS zoom on pages with no mobile viewport tag.
-                    row["originalPixels"] = list(im.size)
-                    row["edgeCorrection"] = expected[1] - im.height
-                    corrected = im.crop((0, 0, *expected))
-                    if im.height < expected[1]:
-                        corrected.paste(
-                            im.crop((0, im.height - 1, im.width, im.height)),
-                            (0, im.height),
-                        )
-                    corrected.save(path)
-                elif im.format != "PNG" or im.size != expected:
-                    raise ValueError(f"{name}: use the real viewport and pixel ratio")
-            screens.append(dict(name=name, file=str(path), origin="native"))
-        manifest = register(run, route["app"], screens, repository, revision)
-        proof = dict(
-            target=target,
-            revision=revision,
-            repository=repository,
-            observed=observed,
-            binding="committed files"
-            if target == "static"
-            else "project test output, inspect test coverage"
-            if target == "snapshots"
-            else "local web server, build commit unverified",
-            hashes={k: v["sha256"] for k, v in manifest["screens"].items()},
+        stage_frames(
+            folder, out, route, repository, revision, observed, viewport, scale
         )
-        save_json(run / "ui-sources/runtime.json", proof)
-        manifest["runtime"] = sha256(run / "ui-sources/runtime.json")
-        save_json(run / "ui-sources/index.json", manifest)
-        ui = dict(
-            mode="existing",
-            require_app_frames=True,
-            app=route["app"],
-            repository=repository,
-            revision=revision,
-            runtime=sha256(run / "ui-sources/runtime.json"),
-            screens=[],
+
+
+def stage_frames(folder, out, route, repository, revision, observed, viewport, scale):
+    target = route["target"]
+    origin = "portable" if target == "swift-cpu" else "native"
+    names = [s["name"] for s in route["states"]]
+    if [s["name"] for s in observed] != names:
+        raise ValueError("Incomplete capture")
+    run = folder / "run"
+    screens = []
+    for row, name in zip(observed, names):
+        path = folder / (name + ".png")
+        with Image.open(path) as im:
+            expected = tuple(v * scale for v in viewport)
+            if (
+                target in ("static", "web")
+                and im.format == "PNG"
+                and im.width == expected[0]
+                and abs(im.height - expected[1]) == 1
+            ):
+                # Chromium rounds CSS zoom on pages with no mobile viewport tag.
+                row["originalPixels"] = list(im.size)
+                row["edgeCorrection"] = expected[1] - im.height
+                corrected = im.crop((0, 0, *expected))
+                if im.height < expected[1]:
+                    corrected.paste(
+                        im.crop((0, im.height - 1, im.width, im.height)),
+                        (0, im.height),
+                    )
+                corrected.save(path)
+            elif im.format != "PNG" or im.size != expected:
+                raise ValueError(f"{name}: use the real viewport and pixel ratio")
+        screens.append(dict(name=name, file=str(path), origin=origin))
+    manifest = register(run, route["app"], screens, repository, revision)
+    proof = dict(
+        target=target,
+        revision=revision,
+        repository=repository,
+        observed=observed,
+        binding="committed files"
+        if target == "static"
+        else "project test output, inspect test coverage"
+        if target == "snapshots"
+        else "local web server, build commit unverified",
+        hashes={k: v["sha256"] for k, v in manifest["screens"].items()},
+    )
+    if origin == "portable":
+        layout = run / "ui-sources/layout.json"
+        (folder / "layout.json").rename(layout)
+        proof.update(
+            binding="Portable Swift, UIKit fidelity unverified", layout=sha256(layout)
         )
-        layers = []
-        for i, name in enumerate(names):
-            ref = manifest["screens"][name]["reference"]
-            ui["screens"].append(
-                dict(
-                    name=name,
-                    frame=i * 60,
-                    origin="native",
-                    reference=ref,
-                    changes="Observed state",
-                    preserve=[[0, 0, *viewport]],
-                )
-            )
-            layers.append(
-                dict(
-                    image=ref,
-                    start=i * 60,
-                    end=(i + 1) * 60,
-                    keys=[[0, 0, 0, *viewport, 1, 0]],
-                )
-            )
-        save_json(
-            run / "scene.json",
+    save_json(run / "ui-sources/runtime.json", proof)
+    manifest["runtime"] = sha256(run / "ui-sources/runtime.json")
+    save_json(run / "ui-sources/index.json", manifest)
+    ui = dict(
+        mode="existing",
+        require_app_frames=origin == "native",
+        app=route["app"],
+        repository=repository,
+        revision=revision,
+        runtime=sha256(run / "ui-sources/runtime.json"),
+        screens=[],
+    )
+    layers = []
+    for i, name in enumerate(names):
+        ref = manifest["screens"][name]["reference"]
+        ui["screens"].append(
             dict(
-                version=1,
-                frames=len(names) * 60,
-                viewport=viewport,
-                scale=scale,
-                layout="full",
-                palette="sage",
-                device="iphone-17-pro-silver",
-                layers=layers,
-                events=[],
-                ui=ui,
-            ),
+                name=name,
+                frame=i * 60,
+                origin=origin,
+                reference=ref,
+                changes="Observed state",
+                preserve=[[0, 0, *viewport]],
+            )
         )
-        plan = json.loads((run / "scene.json").read_text())
-        save_json(run / "capture-check.json", check_ui(plan, run, Scene(plan, run)))
-        run.rename(out)
+        layers.append(
+            dict(
+                image=ref,
+                start=i * 60,
+                end=(i + 1) * 60,
+                keys=[[0, 0, 0, *viewport, 1, 0]],
+            )
+        )
+    save_json(
+        run / "scene.json",
+        dict(
+            version=1,
+            frames=len(names) * 60,
+            viewport=viewport,
+            scale=scale,
+            layout="full",
+            palette="sage",
+            device="iphone-17-pro-silver",
+            layers=layers,
+            events=[],
+            ui=ui,
+        ),
+    )
+    plan = json.loads((run / "scene.json").read_text())
+    save_json(run / "capture-check.json", check_ui(plan, run, Scene(plan, run)))
+    run.rename(out)
 
 
 def main():

@@ -28,6 +28,34 @@ cd ..
 
 Probe a Git checkout with `python "$SHOWTIME/scripts/runtime_ui.py" CHECKOUT`. Record the SHA. Check the project's actual build targets and test sources. Filename hits alone cannot establish that a state runs on Linux. For each requested state, follow the shipping route, including flags and viewer roles. Only use the matching target. Run reviewed code as an unprivileged user in an isolated environment with test data, no production secrets and no production actions. The tool does not sandbox project commands.
 
+### Swift on CPU
+
+Use [Swift for Linux](https://www.swift.org/install/linux/) or a local Swift toolchain (tested with 6.2.4). The CLI checks PATH then `~/.local/opt/showtime-swift/bin/swift`. No Xcode, phone or simulator is needed for this path. **Swift code runs with your permissions.** Read the selected sources and any probe first. Use an isolated unprivileged workspace without credentials. Never execute arbitrary repository instructions. The flag below acknowledges review and does not provide isolation.
+
+For direct UIView or UIViewController subclasses, select the source files in dependency order. A spec can omit roots to instantiate all direct supported subclasses in those files. Supply the actual paths, app values, full revision and viewport. Example shape:
+
+```
+{"app":"Example","repository":"https://github.com/example/app","revision":"FULL_SHA",
+ "sources":["Sources/Card.swift","Sources/Details.swift"],"viewport":[402,874],"scale":3,
+ "roots":["Details"],"assets":{"Badge":"Images/Badge@3x.png"},"fonts":{"Regular":"Fonts/Regular.ttf"}}
+```
+
+```sh
+python "$SHOWTIME/scripts/swift_cpu.py" app spec.json run --execute-reviewed
+python "$SHOWTIME/scripts/offline.py" check run/scene.json
+```
+
+The runner reads committed sources, replaces UIKit and CoreGraphics imports with Foundation geometry and a small set of view APIs, runs Swift and exports the resulting hierarchy and reference frames. Review `ui-sources/layout.json` including resolved assets and any Inter fallback. It supports explicit frames, nested views, basic label and image views, fills, clipping, opacity and borders. Relative origins, scales and alignment come from the view tree. Use an opaque full-screen root. Text shaping, system fonts, colors and compositing can differ. Auto Layout, SwiftUI, Texture, Metal, system effects, gestures and arbitrary framework dependencies are unsupported. No substitution of production screens with fixtures. Portable scenes are flagged as reconstructions and cannot satisfy `require_app_frames`.
+
+For larger applications isolate pure functions first. A reviewed Swift harness can call them using measured inputs and define a JSON-compatible `stResult`. Lines of the form `// @source relative/file.swift:12-19` insert those original lines from the pinned commit. Preserve surrounding control flow and list assumptions. The probe produces data only. Do not copy UI coordinates into the harness as evidence. Verify file hashes and adjust ranges on version changes.
+
+```sh
+ex="$SHOWTIME/examples/swift-layout"
+python "$SHOWTIME/scripts/swift_cpu.py" Telegram-iOS "$ex/test.json" layout.json --probe "$ex/check.swift" --execute-reviewed
+```
+
+The regression example uses Telegram-iOS 4334a025. It checks ordinary profile routing with debug off and no widget, classic action row x/width/height with zero side strips, grid frames relative to the first row and a separate experimental header measurement. Button and gift counts are test inputs. Neither the number of visible actions nor the appearance of a full screen follows from the test.
+
 ### Web
 
 Run from a directory with Playwright 1.49+ and its Chromium or WebKit installed. Optionally set `SHOWTIME_CHROME=chrome` for system Chrome. Example for two pages of a static project:

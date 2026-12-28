@@ -1,0 +1,127 @@
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import swift_cpu
+from layers import Scene
+from ui_fidelity import check_ui
+
+SOURCE = """
+import UIKit
+
+final class Tile: UIView {
+    let avatar = UIImageView()
+    let name = UILabel()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .white
+        avatar.image = UIImage(named: "badge")
+        avatar.clipsToBounds = true
+        name.text = "Swift"
+        name.textAlignment = .center
+        name.font = .systemFont(ofSize: 15, weight: .semibold)
+        addSubview(avatar)
+        addSubview(name)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() {
+        let edge = bounds.width / 2
+        avatar.frame = CGRect(x: edge/2, y: 8, width: edge, height: edge)
+        avatar.layer.cornerRadius = edge/2
+        name.frame = CGRect(x: 0, y: avatar.frame.maxY, width: bounds.width, height: 24)
+    }
+}
+final class Other: UIViewController {
+    override func viewDidLoad() {
+        view.backgroundColor = .black
+        let box = UIView(frame: CGRect(x: 8, y: 8, width: 40, height: 40))
+        box.backgroundColor = .green
+        view.addSubview(box)
+    }
+}
+"""
+
+
+class SwiftCPU(unittest.TestCase):
+    def test_paint(self):
+        tree = dict(
+            frame=[0, 0, 50, 50],
+            alpha=1,
+            hidden=False,
+            clip=False,
+            radius=0,
+            border=0,
+            children=[],
+            fill=[1, 1, 1, 1],
+        )
+        tree["children"].append(
+            dict(
+                tree, children=[], frame=[10, 10, 20, 20], fill=[1, 0, 0, 1], alpha=0.5
+            )
+        )
+        image = swift_cpu.draw(tree, 1, None, {}, {}, {})
+        self.assertEqual(image.getpixel((14, 14)), (255, 127, 127, 255))
+
+    @unittest.skipUnless(
+        (
+            shutil.which("swift")
+            or (Path.home() / ".local/opt/showtime-swift/bin/swift").exists()
+        )
+        and shutil.which("git"),
+        "optional Swift toolchain",
+    )
+    def test_swift_source_to_scene(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(path), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            url = "https://example.org/ui"
+            git("remote", "add", "origin", url)
+            (path / "Views.swift").write_text(SOURCE)
+            Image.new("RGB", (100, 100), "red").save(path / "badge.png")
+            git("add", "Views.swift", "badge.png")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.org",
+                "commit",
+                "-qm",
+                "init",
+            )
+            rev = git("rev-parse", "HEAD")
+            (path / "Views.swift").write_text("fatalError()")
+            repo = swift_cpu.Checkout(path, url, rev)
+            spec = dict(
+                app="Demo",
+                repository=url,
+                viewport=[100, 218],
+                scale=2,
+                sources=["Views.swift"],
+                assets={"badge": "badge.png"},
+            )
+            out = path / "run"
+            swift_cpu.render(repo, spec, out)
+            with Image.open(out / "ui-sources/Tile.png") as im:
+                self.assertEqual(im.getpixel((100, 66)), (255, 0, 0))
+                self.assertEqual(im.getpixel((51, 17)), (255, 255, 255))
+            with Image.open(out / "ui-sources/Other.png") as im:
+                self.assertEqual(im.getpixel((25, 25)), (0, 255, 0))
+            report = json.loads((out / "capture-check.json").read_text())
+            self.assertEqual(report["runtime"]["frames_checked"], 120)
+            plan = json.loads((out / "scene.json").read_text())
+            plan["ui"]["require_app_frames"] = True
+            with self.assertRaisesRegex(ValueError, "independent"):
+                check_ui(plan, out, Scene(plan, out))

@@ -123,11 +123,17 @@ def runtime_proof(ui, folder, registry, report, scene):
     if scene is None or not path.is_file() or sha256(path) != registry.get("runtime") or ui.get("runtime") != registry["runtime"]:
         raise ValueError("Missing or changed runtime evidence. Keep the original layered run")
     data = json.loads(path.read_text())
+    portable = data["target"] == "swift-cpu"
+    if portable:
+        layout = folder / INDEX / "layout.json"
+        if not layout.is_file() or sha256(layout) != data.get("layout"):
+            raise ValueError("Missing or changed Swift layout")
+        report["inputs"][f"{INDEX}/layout.json"] = data["layout"]
     hashes = {k:v["sha256"] for k,v in registry["screens"].items()}
     if (data["hashes"] != hashes or data["revision"] != ui.get("revision") or
             data["repository"] != ui.get("repository") or
             [r["name"] for r in data["observed"]] != [s["name"] for s in ui["screens"]] or
-            any(e["origin"] != "native" for e in registry["screens"].values()) or ui["screens"][0]["frame"] != 0):
+            any(e["origin"] != ("portable" if portable else "native") for e in registry["screens"].values()) or ui["screens"][0]["frame"] != 0):
         raise ValueError("The route or app differs from the runtime captures")
     report["inputs"][f"{INDEX}/runtime.json"] = registry["runtime"]
     report["runtime"] = dict(target=data["target"], binding=data["binding"], frames_checked=0)
@@ -195,11 +201,16 @@ def check_ui(plan, folder, scene):
         if registry.get(key) != ui.get(key):
             raise ValueError(f"UI source index mismatch: {key}")
     runtime = runtime_proof(ui, folder, registry, report, scene)
-    if ui.get("require_app_frames") and not runtime:
+    portable = any(e["origin"]=="portable" for e in registry["screens"].values())
+    if portable and not runtime:
+        raise ValueError("Portable views require the Swift layout and run evidence")
+    if ui.get("require_app_frames") and (not runtime or portable):
         raise ValueError("No independent local app frames. A source approximation cannot satisfy this request")
     if "repository" in ui:
         report["fidelity"] = ("compared to local renderer output, verify platform and state"
                               if runtime else "no independent app render, exact match unverified")
+    if portable:
+        report["fidelity"] = "Swift layout with portable rendering, exact UIKit match unverified"
     checks = set()
     last = -1
     for index, item in enumerate(screens):

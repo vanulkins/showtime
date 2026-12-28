@@ -14,7 +14,7 @@ import repo_ui
 from media_io import save_json, sha256
 
 INDEX = "ui-sources"
-ORIGINS = ("user", "official", "native", "repository")
+ORIGINS = ("user", "official", "native", "repository", "portable")
 
 
 def register(folder, app, screens, repository=None, revision=None, checkout=None):
