@@ -8,6 +8,7 @@ import subprocess
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 import repo_ui
+import showtime_run
 from ui_sources import INDEX, ORIGINS, registered
 
 from media_io import sha256
@@ -156,6 +157,12 @@ def check_ui(plan, folder, scene):
         raise ValueError("Missing ui. For an existing app collect per-screen references first. "
                          "See docs/app-ui.md before check or render.")
     mode = required(ui, "mode", "ui")
+    if (folder / "run.json").is_file():
+        purpose = showtime_run.intent(showtime_run._load(folder))
+        if purpose == "existing" and (mode != "existing" or not ui.get("require_app_frames") or scene is None):
+            raise ValueError("This checkout needs rendered app frames. Run showtime_run.py capture from the project. A hand-drawn MP4 cannot represent the existing app.")
+        if purpose and mode != ("existing" if purpose == "approximate" else purpose):
+            raise ValueError("Scene mode conflicts with the original run intent")
     if mode != "existing" and (folder / INDEX).exists():
         raise ValueError("Registered app screens require existing mode, including in custom MP4 plans")
     report = dict(mode=mode, inputs={}, screens=[], visual_review="required")

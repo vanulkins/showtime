@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import uuid
 from media_io import file_lock
@@ -76,7 +77,17 @@ def _save(run_dir, run, create=False):
             os.unlink(temporary)
 
 
-def init_run(run_dir, app_path, simulator=None):
+def intent(run):
+    if "intent" in run:
+        return run["intent"]
+    # Preserve the source choice for old offline runs with an attached checkout.
+    app = Path(run["app_path"])
+    if not run.get("simulator") and app.is_absolute() and (app / ".git").exists():
+        return "existing"
+    return None
+
+
+def init_run(run_dir, app_path, simulator=None, purpose=None):
     run_dir = Path(run_dir).resolve()
     app_path = Path(app_path).expanduser().resolve(strict=True)
     if not app_path.is_dir():
@@ -90,6 +101,14 @@ def init_run(run_dir, app_path, simulator=None):
         "next_step": "For existing app features, start with the active repository code and original assets. Never source layouts from screenshots (docs/app-ui.md). Prepare the scenario.",
         "artifacts": {},
     })
+    purpose = purpose or intent(run)
+    if purpose:
+        run["intent"] = purpose
+    if purpose == "existing":
+        run["base_revision"] = subprocess.check_output(
+            ["git", "-C", str(app_path), "rev-parse", "--verify", "HEAD"], text=True
+        ).strip()
+        run["next_step"] = "Capture the original checkout using showtime_run.py capture --run-dir RUN --route BASE.json before changing any UI."
     run_dir.mkdir(parents=True, exist_ok=True)
     _save(run_dir, run, create=True)
     return run
@@ -130,6 +149,48 @@ def status_run(run_dir):
     }
 
 
+def capture_run(folder, route_file, story_file=None, renderer=None, export=False):
+    """Use a caller-selected checkout, never execute a path supplied by a run file."""
+    import feature_scene
+    import runtime_ui
+
+    checkout = Path.cwd().resolve()
+    folder = folder.resolve()
+    run = _load(folder)
+    if intent(run) != "existing" or Path(run["app_path"]).resolve() != checkout:
+        raise ValueError("Run capture from inside the original checkout root")
+    route = json.loads(route_file.read_text())
+    baseline = folder / "before"
+    if story_file is None:
+        if export or route["revision"] != run.get("base_revision"):
+            raise ValueError("Capture the pinned base before implementing the feature")
+        runtime_ui.acquire(checkout, route, baseline, renderer)
+        return note_run(folder, "preparing", "Implement locally. Capture again with --story.",
+                        ["baseline=before/scene.json"])
+    story = json.loads(story_file.read_text())
+    _, proof = feature_scene.read_run(baseline)
+    if proof["revision"] != run.get("base_revision"):
+        raise ValueError("Restore the run's original baseline")
+    production = folder / "production"
+    # Failed timeline edits can be retried without overwriting the baseline.
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        after = Path(temp) / "after"
+        runtime_ui.acquire(checkout, route, after, renderer)
+        feature_scene.build(checkout, baseline, after, story, production)
+    return finish_run(folder, export)
+
+
+def finish_run(folder, export):
+    from offline import render
+
+    artifacts = ["plan=production/scene.json", "comparison=production/feature.json"]
+    if export:
+        render(folder / "production/scene.json", folder / "take")
+        artifacts.append("video=take/showtime.mp4")
+    return note_run(folder, "rendered" if export else "editing",
+                    "Review the production scene and export.", artifacts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -137,6 +198,13 @@ def main():
     init.add_argument("--run-dir", required=True, type=Path)
     init.add_argument("--app-path", required=True, type=Path)
     init.add_argument("--simulator")
+    init.add_argument("--intent", choices=("existing", "original", "redesign", "capture", "approximate"))
+    capture = commands.add_parser("capture", help="Run from the app checkout root")
+    capture.add_argument("--run-dir", required=True, type=Path)
+    capture.add_argument("--route", required=True, type=Path)
+    capture.add_argument("--story", type=Path, help="Supply only for the feature build")
+    capture.add_argument("--export", action="store_true")
+    capture.add_argument("--renderer", nargs=argparse.REMAINDER, help="Reviewed test command, runs project code")
     note = commands.add_parser("note", help="Save progress without approving a recording")
     note.add_argument("--run-dir", required=True, type=Path)
     note.add_argument("--status", required=True, choices=STATUSES)
@@ -148,12 +216,14 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "init":
-            result = init_run(args.run_dir, args.app_path, args.simulator)
+            result = init_run(args.run_dir, args.app_path, args.simulator, args.intent)
+        elif args.command == "capture":
+            result = capture_run(args.run_dir, args.route, args.story, args.renderer, args.export)
         elif args.command == "note":
             result = note_run(args.run_dir, args.status, args.next_step, args.artifact)
         else:
             result = status_run(args.run_dir)
-    except (OSError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         print(json.dumps({"error": str(error)}, ensure_ascii=False), file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2))

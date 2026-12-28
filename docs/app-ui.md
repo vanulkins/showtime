@@ -22,11 +22,17 @@ Use a private working copy. Review build scripts before running them. Use the sa
 Implement the brief inside the active route on a local branch. Reuse its view types, layout, transitions, strings and asset loaders. Stub external effects at the data boundary with local deterministic responses. Never send real requests or transactions for a demo. Keep the diff small and review it for replaced UI. Commit locally, rebuild and capture the route again. Keep the patch private unless asked to publish it.
 
 ```sh
-python "$SHOWTIME/scripts/runtime_ui.py" app original-route.json before
+cd app
+RUNNER="$SHOWTIME/scripts/showtime_run.py"
+python "$RUNNER" init --app-path . --run-dir ../run
+python "$RUNNER" capture --run-dir ../run --route ../original-route.json
 # Implement and locally commit the feature, rebuild, update revision and steps.
-python "$SHOWTIME/scripts/runtime_ui.py" app feature-route.json after
-python "$SHOWTIME/scripts/feature_scene.py" app before after story.json production --render take
+python "$RUNNER" capture --run-dir ../run --route ../feature-route.json --story ../story.json --export
 ```
+
+Run from a reviewed checkout in an isolated environment. The first capture stores the original route at the initial commit. The second runs the edited build, calls feature_scene.py and exports run/production/scene.json to run/take/showtime.mp4. Omit --export to inspect the assembled scene first. Run the same scene through offline.py render after review. If the project cannot render the original route, resolve its dependencies or report the unsupported views. Do not start a parallel UI script or ask for permission to replace the design.
+
+An offline Git checkout defaults to existing. Use init --intent redesign only for a user-requested replacement of the visual design, original for an original product, capture for supplied footage and approximate for a separately requested source approximation with existing mode and registered references. Keep the initial intent throughout the run.
 
 For snapshot tests supply the reviewed renderer as described below on both captures. For local servers restart from the matching build and verify build identity independently. Remote metadata alone cannot verify which UI a server or test rendered.
 

@@ -106,3 +106,27 @@ class FeatureTests(unittest.TestCase):
         self.story["states"][0]["change"] = [[0, 0, 402, 874]]
         with self.assertRaisesRegex(ValueError, "original screen"):
             self.build()
+
+    def test_existing_checkout_rejects_relabelled_video(self):
+        import showtime_run
+        from ui_fidelity import check_ui
+
+        run = showtime_run.init_run(self.out, self.root / "app")
+        self.assertEqual(run["intent"], "existing")
+        for legacy in (False, True):
+            if legacy:
+                run.pop("intent")
+                run.pop("base_revision")
+                (self.out / "run.json").write_text(json.dumps(run))
+            for mode in ("original", "redesign", "capture", "existing"):
+                plan = dict(video="ui.mp4", ui=dict(mode=mode, brief="Demo", origin="local"))
+                with self.assertRaisesRegex(ValueError, "rendered app frames"):
+                    check_ui(plan, self.out, None)
+
+    def test_explicit_redesign(self):
+        import showtime_run
+        from ui_fidelity import check_ui
+
+        showtime_run.init_run(self.out, self.root / "app", purpose="redesign")
+        plan = dict(video="ui.mp4", ui=dict(mode="redesign", brief="New visual system"))
+        self.assertEqual(check_ui(plan, self.out, None)["mode"], "redesign")
