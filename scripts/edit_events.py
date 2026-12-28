@@ -156,7 +156,8 @@ def main():
         filename = work / f"segment-{index:02d}.mp4"
         count = last-first
         run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", normalized,
-             "-vf", f"trim=start_frame={first}:end_frame={last},setpts=PTS-STARTPTS", "-frames:v", count,
+             "-vf", f"trim=start_frame={first}:end_frame={last},setpts=PTS-STARTPTS",
+             "-r", str(FPS), "-fps_mode", "cfr", "-frames:v", count,
              "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "17", "-threads", "4",
              "-pix_fmt", "yuv420p", filename])
         encoded = next(s for s in probe(filename)["streams"] if s["codec_type"] == "video")
