@@ -232,6 +232,8 @@ def main():
     if args.exchange and not args.gift:
         parser.error("--exchange needs --gift")
     rev = args.revision
+    if not rev and not (args.checkout/".git").exists():
+        parser.error("Pass --revision with the verified commit for extracted Telegram archives")
     if not rev:
         # Never silently reuse an old worktree. Fetch the tip without switching the user's branch.
         Checkout(args.checkout, REPO, git(args.checkout, "rev-parse", "HEAD").strip())

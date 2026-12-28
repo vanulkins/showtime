@@ -12,6 +12,8 @@ FONT = Path(__file__).resolve().parents[1] / "assets/inter/Inter.ttf"
 
 
 def blob(repo, path):
+    if getattr(repo, 'snapshot', None) is not None:
+        return repo.archive_bytes(path)
     return subprocess.check_output(["git", "-C", str(repo.root), "cat-file", "blob",
                                     repo.revision + ":" + path])
 

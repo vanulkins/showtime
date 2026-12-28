@@ -5,7 +5,7 @@ or a user-supplied renderer during registration or validation.
 """
 import json
 from pathlib import Path
-from hashlib import sha256 as digest
+from hashlib import sha1, sha256 as digest
 import re
 import subprocess
 
@@ -27,6 +27,16 @@ class Checkout:
         if not path or not repository or not re.fullmatch(r"[a-fA-F0-9]{7,64}", revision or ""):
             raise ValueError("repository screens need checkout, repository and revision")
         self.root = Path(path).resolve()
+        self.blobs = {}
+        self.snapshot = None
+        if not (self.root / ".git").exists() and repository.startswith("https://"):
+            pin = json.loads(Path(__file__).with_name("telegram_snapshot.json").read_text())
+            if (repository.rstrip("/").removesuffix(".git").lower() != pin["repository"].lower()
+                    or not pin["revision"].startswith(revision.lower())):
+                raise ValueError("No matching archive manifest. Use an actual Git checkout at the requested revision")
+            self.snapshot = pin["files"]
+            self.revision = pin["revision"]
+            return
         self.revision = git(self.root, "rev-parse", "--verify", revision + "^{commit}").strip()
         if not self.revision.startswith(revision.lower()):
             raise ValueError("Use the inspected Git commit hash")
@@ -36,9 +46,21 @@ class Checkout:
             remote = re.sub(r"^git@([^:]+):", r"https://\1/", url)
             if remote.rstrip("/").removesuffix(".git").lower() != repository.rstrip("/").removesuffix(".git").lower():
                 raise ValueError("checkout origin does not match the repository URL")
-        self.blobs = {}
+
+    def archive_bytes(self, path):
+        target = (self.root / path).resolve()
+        if path not in self.snapshot or self.root not in target.parents or not target.is_file():
+            raise ValueError(f"{path}: missing verified archive source. Use the extracted root or a Git checkout")
+        content = target.read_bytes()
+        oid = sha1(f"blob {len(content)}\0".encode()+content).hexdigest()
+        if oid != self.snapshot[path]:
+            raise ValueError(f"{path}: archive content differs from Telegram {self.revision}")
+        return content
 
     def read(self, path):
+        if self.snapshot is not None and path not in self.blobs:
+            content = self.archive_bytes(path)
+            self.blobs[path] = self.snapshot[path], content.decode("utf-8")
         if path not in self.blobs:
             spec = f"{self.revision}:{path}"
             oid = git(self.root, "rev-parse", "--verify", spec).strip()

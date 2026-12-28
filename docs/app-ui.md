@@ -34,6 +34,22 @@ node "$SHOWTIME/scripts/web_capture.cjs" http://127.0.0.1:3000/ '[data-ready]' "
 
 Replace the selector with visible loaded content. If the agent host bundles Playwright, set `NODE_PATH` to its node_modules directory for this command. The helper uses a 402×874 mobile viewport at 3×. For other states import its `capture(page, selector, output)` after navigating with Playwright, or use existing browser tools. Verify fonts, responsive layout and loaded media. Register an actual page as `native` and note browser and URL. If the project cannot run, use its component, style and asset files with the repository recipe.
 
+## Telegram archives and animated gifts
+
+For a current request check the remote revision first. Never switch to a stale tree for convenience. For Telegram iOS at `4334a025cfdfcbf10ed5d98d5f07914797e7c19f` the adapter also accepts an extracted source folder without Git. Pass the extracted root containing `submodules/` and an explicit `--revision 4334a025`. The loader checks every consumed file against Git blob IDs in `scripts/telegram_snapshot.json`. A missing, changed or unknown file requires the matching checkout. Other commits use Git. The archive index covers the sample route only.
+
+For the optional offline example, run from the companion kit root. The kit includes a subset of source files, exact media, decoded frames and a three-state review project. Existing `review/scene.json` can be checked without network access or optional decoders. Install the UI dependencies to rebuild from the Swift sources.
+
+```sh
+python "$SHOWTIME/scripts/telegram_media.py" inputs/media DurovsCap-324 SwissWatch-728 PreciousPeach-1 HeartLocket-410 DiamondRing-110 SwissWatch-1 --cache media
+python "$SHOWTIME/scripts/telegram_profile.py" Telegram-iOS inputs/media/gifts.json baseline --profile-style v2 --revision 4334a025 --gift 2 --exchange
+python "$SHOWTIME/scripts/telegram_motion.py" inputs/media/gifts.json 2 take/watch
+```
+
+Use the cache before downloading. Only matching IDs can be reused. When an unspecified gift is unavailable choose another complete model. Preserve an explicitly requested identity. If access fails, keep working on other states and report the unsupported part before presenting a still as animation.
+
+For an animated model read `watch/motion.json` under the plan folder. Put `motion="watch/motion.json"`, `collectible=manifest["identity"]`, `sequence=["watch/"+name for name in manifest["sequence"]]` and `every=manifest["every"]` on the layer. The renderer verifies hashes, order and cadence. Set its position using GiftCompositionComponent and hide the original model underneath. Reserve the full sequence duration. Retain the source TGS. A PNG sequence decoded frame by frame from TGS preserves motion. Scaling a single thumbnail does not.
+
 ## Telegram iOS example
 
 Resolve the opening route first. Use **Profile v2** only for an explicitly enabled variant or a brief that specifies its circular actions with captions below. At `4334a025`, `SharedAccountContext.profileScreenRoute` → `ProfileV2Routing.opensProfileV2` requires the debug flag for an ordinary user and no server killswitch. Disclose that assumption. The ordinary default at this commit is `PeerInfoScreenImpl`. Trace the route again at the actual revision. Keep both implementations separate. A newer file alone cannot prove which UI ships.

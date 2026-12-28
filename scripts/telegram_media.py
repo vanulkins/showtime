@@ -1,6 +1,7 @@
 """Fetch only a public Telegram collectible's vector model, pattern and color data."""
 import argparse
 import hashlib
+import shutil
 from html import unescape
 import json
 from pathlib import Path
@@ -109,15 +110,33 @@ def collect(key, out):
     return gift
 
 
+def cached_or_collect(key, out, cache):
+    if not re.fullmatch(r"[A-Za-z0-9]+-[1-9][0-9]*", key):
+        raise ValueError("Invalid public gift id")
+    if cache and (cache/(key+".json")).is_file():
+        saved = collect(key, cache)
+        if "identity" in saved and saved["identity"] != identity(saved):
+            raise ValueError("Cached gift metadata changed")
+        for suffix in (".tgs", ".png", ".json"):
+            src = cache/(key+suffix)
+            dest = out/src.name
+            if dest.exists() and sha256(dest) != sha256(src):
+                raise ValueError("Cache conflict. Use a fresh output directory")
+            if not dest.exists():
+                shutil.copyfile(src, dest)
+    return collect(key, out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
     parser.add_argument("ids", nargs="+")
+    parser.add_argument("--cache", type=Path, help="Reuse exact saved .tgs, mask and metadata before network access")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     if (args.out / "gifts.json").exists():
         sys.exit("Media set already complete. Reuse gifts.json or choose a fresh directory.")
-    gifts = [collect(key, args.out) for key in args.ids]
+    gifts = [cached_or_collect(key, args.out, args.cache) for key in args.ids]
     save_json(args.out / "gifts.json", gifts)
     print(json.dumps([g["url"] for g in gifts]))
 

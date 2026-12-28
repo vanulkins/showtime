@@ -14,6 +14,12 @@ description: Create, revise or review Showtime app demos, looping GIFs, iPhone U
 3. Before any scene preview register the base with `scripts/ui_sources.py`. Use `ui.mode=existing`, then `scripts/offline.py check` and `frame` for every preview, including custom video. Do not send raw generator images. If a component is unsupported, extend the source port in the project from the active implementation. Keep the original run intact. Do not switch modes, loosen the checks, or request a recording.
 4. Only then add the new feature and necessary reflow. Check individual controls and transitions against the source, including hidden states and gesture frames. Report reconstructed elements, assumptions and unresolved differences. Do not claim UIKit parity.
 
+### Recheck the requested app after installation or a scenario change
+
+A working Trails render checks the installation only. Before animation, verify that the **production environment** can open the pinned UI sources and decode each required asset. For [Telegram Gifts with a ZIP or unavailable TGS](docs/app-ui.md#telegram-archives-and-animated-gifts), use the verified archive reader and local model cache. Separate existing screens from proposed controls. Never silently replace animation with a transformed catalog still or use a reference from another platform as iOS layout.
+
+For delivery, distinguish frame count, taps and loop tests from the UI comparison. State the actual revision, route, screens compared and any substituted assets. Include the plan, registered originals, UI report and asset provenance with editable projects. Without evidence for a screen, describe its fidelity as unverified. A file count or attached source archive alone cannot establish that the video used it.
+
 ## Choose the source before planning
 
 **Default to offline on all hosts.** Never install, boot or operate a simulator unless the user specifically requests Simulator capture. Run the ordinary doctor without `--record`. Do not issue fake capture or review receipts.

@@ -1,5 +1,6 @@
 """Frame-indexed screen renderer. Coordinates are window points, times are 60 Hz ticks."""
 import math
+import json
 from bisect import bisect_right
 from collections import OrderedDict
 from pathlib import Path
@@ -82,6 +83,15 @@ class Scene:
                             raise ValueError(f"Use a PNG up to 12 MP per layer: {name}")
                         src.verify()
                     self.assets[name] = sha256(path)
+            if "motion" in layer:
+                proof = layer["motion"]
+                manifest = json.loads((self.folder/proof).read_text())
+                self.assets[proof] = sha256(self.folder/proof)
+                if (len(images) < 2 or len(set(manifest["frame_sha256"])) < 2
+                        or [self.assets[name] for name in images] != manifest["frame_sha256"]
+                        or layer.get("every", 1) != manifest["every"]
+                        or layer.get("collectible") != manifest["identity"]):
+                    raise ValueError("TGS layer differs from its collectible, frame sequence or cadence")
             start, end = layer.get("start", 0), layer.get("end", self.count)
             every = layer.get("every", 1)
             if (not all(type(n) is int for n in (start, end, every))
