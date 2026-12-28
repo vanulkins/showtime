@@ -13,23 +13,27 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from offline import encode, render, validate
 from ui_fidelity import check_ui
+from ui_sources import register
 
 
 class FidelityTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.original = Path(tmp.name) / "base.png"
+        self.root = Path(tmp.name) / "run"
+        self.root.mkdir()
         base = Image.new("RGB", (80, 174), "white")
         draw = ImageDraw.Draw(base)
         draw.rectangle((0, 0, 79, 14), fill="navy")
         draw.ellipse((25, 30, 55, 60), fill="blue")
-        base.save(self.root / "profile.png")
+        base.save(self.original)
+        self.register()
         draw.rectangle((15, 120, 55, 155), fill="green")
         base.save(self.root / "proposal.png")
         (self.root / "Profile.swift").write_text("struct ProfileHeader {}")
-        self.profile = dict(name="profile", origin="screenshot", frame=0,
-                            provenance="Original test profile", reference="profile.png",
+        self.profile = dict(name="profile", origin="user", frame=0,
+                            provenance="Original test profile", reference="ui-sources/profile.png", edits=[[7, 59, 22, 20]],
                             preserve=[[0, 0, 40, 35]], changes="Add a button below the header",
                             sources=[dict(file="Profile.swift", symbol="ProfileHeader")])
         self.ui = dict(mode="existing", app="Test", repository="test/repo",
@@ -39,6 +43,10 @@ class FidelityTests(unittest.TestCase):
                          layers=[dict(image="proposal.png", keys=[[0, 0, 0, 40, 87, 1, 0]])],
                          events=[dict(id="open", screen="profile", x=15, y=65, frame=30)], ui=self.ui)
 
+    def register(self, *names):
+        register(self.root, "Test", [dict(name=n, origin="user", file=str(self.original))
+                                    for n in names or ["profile"]], "test/repo", "3a5b312")
+
     def check(self):
         scene = validate(self.plan, self.root)[0]
         return check_ui(self.plan, self.root, scene)
@@ -46,13 +54,13 @@ class FidelityTests(unittest.TestCase):
     def test_feature_outside_protected_region_is_allowed(self):
         report = self.check()
         self.assertEqual(report["screens"][0]["regions"][0]["changed"], 0)
-        self.assertEqual(set(report["inputs"]), {"profile.png", "Profile.swift"})
+        self.assertEqual(set(report["inputs"]), {"ui-sources/index.json", "ui-sources/profile.png", "Profile.swift"})
         self.assertEqual(report["visual_review"], "required")
 
     def test_an_invented_header_or_streaks_fail(self):
         path = self.root / "proposal.png"
         for color in ("red", "yellow"):
-            with Image.open(self.root / "profile.png") as original:
+            with Image.open(self.original) as original:
                 draw = ImageDraw.Draw(original)
                 for y in range(5, 65, 7):
                     draw.line((0, y, 79, y), fill=color)
@@ -64,7 +72,7 @@ class FidelityTests(unittest.TestCase):
         self.profile["origin"] = "mockup"
         with self.assertRaisesRegex(ValueError, "mockup"):
             self.check()
-        self.profile["origin"] = "screenshot"
+        self.profile["origin"] = "user"
         self.plan["events"][0]["screen"] = "chat"
         with self.assertRaisesRegex(ValueError, "open.*source screen"):
             self.check()
@@ -77,18 +85,68 @@ class FidelityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "GiftSheet"):
             self.check()
 
-    def test_reconstruction_needs_measurements_and_resources(self):
-        self.profile["origin"] = "reconstruction"
-        with self.assertRaisesRegex(ValueError, "measurements"):
+    def test_reconstruction_cannot_be_its_own_reference(self):
+        self.profile.update(origin="reconstruction", measurements="15 px bar", assets=["theme.json"],
+                            reference="proposal.png")
+        with self.assertRaisesRegex(ValueError, "own baseline"):
             self.check()
-        self.profile["measurements"] = "15 px navigation, centered 30 px avatar"
-        with self.assertRaisesRegex(ValueError, "artwork"):
+        self.profile.update(origin="user")
+        with self.assertRaisesRegex(ValueError, "independently registered"):
             self.check()
-        self.profile["assets"] = ["theme.json"]
-        with self.assertRaisesRegex(ValueError, "Missing UI evidence"):
+
+    def test_no_overwriting_originals_or_registering_run_outputs(self):
+        with self.assertRaisesRegex(ValueError, "already exist"):
+            self.register()
+        shutil.rmtree(self.root / "ui-sources")
+        with self.assertRaisesRegex(ValueError, "Missing real app frames"):
             self.check()
-        (self.root / "theme.json").write_text('{"accent":"navy"}')
-        self.assertIn("theme.json", self.check()["inputs"])
+        self.original = self.root / "proposal.png"
+        with self.assertRaisesRegex(ValueError, "outside the run"):
+            self.register()
+        self.assertFalse((self.root / "ui-sources").exists())
+
+    def test_top_strip_cannot_hide_redrawn_content(self):
+        self.profile["preserve"] = [[0, 0, 40, 12]]
+        with Image.open(self.root / "proposal.png") as img:
+            ImageDraw.Draw(img).rectangle((0, 24, 79, 173), fill="red")
+            img.save(self.root / "proposal.png")
+        with self.assertRaisesRegex(ValueError, "outside edits"):
+            self.check()
+
+    def test_edit_union_cannot_hide_whole_screen(self):
+        self.profile["edits"] = [[0, 25, 40, 32], [0, 57, 40, 30]]
+        with self.assertRaisesRegex(ValueError, "too little original"):
+            self.check()
+
+    def test_cannot_swap_reference_or_omit_state_or_switch_mode(self):
+        shutil.rmtree(self.root / "ui-sources")
+        self.register("profile", "chat")
+        with self.assertRaisesRegex(ValueError, "Missing registered.*chat"):
+            self.check()
+        shutil.copy(self.root / "proposal.png", self.root / self.profile["reference"])
+        with self.assertRaisesRegex(ValueError, "reference changed"):
+            self.check()
+        for mode in ("original", "redesign", "capture"):
+            self.plan["ui"] = dict(mode=mode, brief="Redraw", origin="clip")
+            with self.assertRaisesRegex(ValueError, "require existing"):
+                self.check()
+
+    def test_pre_action_frame_must_also_match(self):
+        self.plan["layers"].append(dict(image="fake.png", start=20, keys=[[20, 0, 0, 40, 87, 1, 0]]))
+        Image.new("RGB", (80, 174), "red").save(self.root / "fake.png")
+        with self.assertRaisesRegex(ValueError, "frame 29"):
+            self.check()
+
+    def test_frame_cli_checks_evidence_before_preview(self):
+        path = self.root / "plan.json"
+        path.write_text(json.dumps(self.plan))
+        shutil.rmtree(self.root / "ui-sources")
+        png = self.root / "preview.png"
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/offline.py"), "frame",
+                                 str(path), "0", str(png)], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing real app frames", result.stderr)
+        self.assertFalse(png.exists())
 
     def test_blank_outside_or_invalid_regions_fail(self):
         for boxes in ([], [[0, 0, 40, 5]], [[0, 0, 41, 50]], [[0, 0, 30, float("nan")]]):
@@ -97,10 +155,12 @@ class FidelityTests(unittest.TestCase):
                 self.check()
 
     def test_real_state_sampled_at_its_own_frame(self):
-        self.ui["screens"].append(dict(self.profile, name="detail", frame=43))
+        shutil.rmtree(self.root / "ui-sources")
+        self.register("profile", "detail")
+        self.ui["screens"].append(dict(self.profile, name="detail", frame=43, reference="ui-sources/detail.png"))
         self.plan["layers"].append(dict(image="detail.png", start=42, keys=[[42, 0, 0, 40, 87, 1, 0]]))
         Image.new("RGB", (80, 174), "purple").save(self.root / "detail.png")
-        with self.assertRaisesRegex(ValueError, "detail: original UI changed"):
+        with self.assertRaisesRegex(ValueError, "detail.*original UI changed"):
             self.check()
 
     def test_unclassified_plan_stops_before_render_and_in_cli(self):
@@ -116,6 +176,7 @@ class FidelityTests(unittest.TestCase):
         self.assertIn("docs/app-ui.md", run.stderr)
 
     def test_original_and_redesign_need_a_brief(self):
+        shutil.rmtree(self.root / "ui-sources")
         for mode in ("original", "redesign"):
             self.plan["ui"] = dict(mode=mode)
             with self.assertRaisesRegex(ValueError, "brief"):
@@ -137,6 +198,13 @@ class FidelityTests(unittest.TestCase):
         self.profile["preserve"] = [[0, 0, 40, 87]]
         with self.assertRaisesRegex(ValueError, "original UI changed"):
             self.check()
+        shutil.rmtree(self.root / "ui-sources")
+        clip = self.root.parent / "actual.mp4"
+        shutil.copy(self.root / "screen.mp4", clip)
+        index = register(self.root, "Test", [dict(name="gift", origin="user", file=str(clip), seconds=.4)])
+        with Image.open(self.root / index["screens"]["gift"]["reference"]) as frame:
+            self.assertEqual(frame.tobytes(), scene.draw(scene.state(24)).tobytes())
+        shutil.rmtree(self.root / "ui-sources")
         self.plan["ui"] = dict(mode="capture", origin="Test recording")
         self.assertEqual(self.check()["mode"], "capture")
 

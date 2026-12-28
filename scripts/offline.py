@@ -180,13 +180,13 @@ def main():
         return
     plan = json.loads(path.read_text(encoding="utf-8"))
     scene, config, journal = validate(plan, path.parent)
+    fidelity = check_ui(plan, path.parent, scene)
     if args.action == "frame":
         if scene is None:
             parser.error("Use ffmpeg to inspect original video timestamps")
         with args.png.open("xb") as f:
             scene.draw(scene.state(args.index)).save(f, "PNG")
     else:
-        fidelity = check_ui(plan, path.parent, scene)
         print(json.dumps(dict(ui=fidelity, mode="layers" if scene else "video", frames=plan["frames"],
                               geometry=stage.geometry(config), **journal), indent=2))
 

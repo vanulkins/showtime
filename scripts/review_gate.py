@@ -207,6 +207,9 @@ def load_manifest(path, expected_kind=None):
         if actual != entry["sha256"]:
             raise ReviewGateError(f"File changed: {resolved}. Update the manifest and repeat its required review.")
         verified_files.append({"path": entry["path"], "sha256": actual})
+    index = path.parent / "ui-sources" / "index.json"
+    if kind == "scenario" and index.exists() and index.resolve() not in seen:
+        raise ReviewGateError("Include ui-sources/index.json in the scenario files before approval")
     if manifest["schema_version"] == 2:
         _validate_story_materials(manifest, path, seen)
     return {"path": str(path), "manifest": manifest,

@@ -89,6 +89,19 @@ class ReviewGateTests(unittest.TestCase):
         self.write(path, value)
         return path
 
+    def test_registered_source_index_is_bound_to_scenario(self):
+        index = self.root / "ui-sources/index.json"
+        index.parent.mkdir()
+        self.write(index, {"screens": {"profile": "fixture"}})
+        with self.assertRaisesRegex(GATE.ReviewGateError, "Include ui-sources"):
+            GATE.load_manifest(self.scenario_path)
+        self.scenario["files"].append({"path": "ui-sources/index.json", "sha256": GATE.file_sha256(index)})
+        self.write(self.scenario_path, self.scenario)
+        self.approve_scenario()
+        self.write(index, {"screens": {"profile": "replacement"}})
+        with self.assertRaisesRegex(GATE.ReviewGateError, "File changed"):
+            GATE.load_manifest(self.scenario_path)
+
     def approve_scenario(self):
         return GATE.approve_review(self.scenario_path, None, self.approvals,
                                    self.decision(self.scenario_path))

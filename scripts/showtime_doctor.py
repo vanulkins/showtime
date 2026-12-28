@@ -118,7 +118,7 @@ def diagnose(config_path, record=False, axe=None, tap_sequence=None):
                for entry in checks if entry["required"] and not entry["ok"]]
     return {"ok": not missing, "config": str(config_path), "recording_requested": record,
             "checks": checks, "missing": missing,
-            "next_action": missing[0]["action"] if missing else "Dependencies are available; continue preparing the scene."}
+            "next_action": missing[0]["action"] if missing else "Dependencies are available. For existing apps, register genuine screens first (docs/app-ui.md)."}
 
 
 def main():

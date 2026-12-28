@@ -1,15 +1,19 @@
 ---
 name: showtime
-description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. Preserve the real interface of a named app using its repository, original assets and screen references.
+description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. For named apps, require real screen references before drawing. Never invent existing UI from code alone.
 ---
 
 # showtime
 
-**A named app or repository means preserve its original UI by default.** The user never needs to say “use the real interface”. Adding a feature authorizes only the new feature and its necessary layout changes. A sample of a new sheet applies only to that sheet. Preserve all surrounding screens unless the user explicitly requests a redesign.
+## First decision, before any mockup, code or storyboard
 
-**Before drawing any existing app, read [Existing app UI](docs/app-ui.md).** Open the supplied repository, pin the revision and inspect the actual components, layout, theme, strings and assets for **every** screen and state. First reproduce the unchanged app. Use real frames where available. Never invent existing screens from a prompt, imitate them with a generic iOS template or treat a phone mockup as proof of fidelity. If a required screen still lacks evidence after inspection, ask for that specific reference before rendering it. Do not silently downgrade.
+**Existing app + new feature = use the actual app screens.** A repository link, a feature sketch and a detailed prompt do **not** supply the original pixels. Never draw the surrounding app yourself. Never use your own output, a previous failed attempt, a generated replica, a UI kit, or an example of a new feature as the baseline.
 
-For offline work declare `ui` in the plan, run `scripts/offline.py check PLAN.json` even with a custom renderer, and compare the actual frames with their sources. Keep the report with the take. An MP4 of drawn layers is still a reconstruction. Reject unexplained visual differences even when timing and resolution pass.
+1. For a named app, read [Existing app UI](docs/app-ui.md) first. Inspect the given repository and locate real, same-platform screenshots, captures, official screens or output from the actual app. Check each state. Preserve these as the screen layers. Change **only** the requested feature and its necessary reflow.
+2. **If a real screen is missing, stop before drawing it.** Search the project and available authorized references first. Then ask in one message for the smallest missing set, usually one short screen recording. Continue research and timing work. Do not send invented previews. Never treat “make it beautiful” as permission to redesign. A user can explicitly request a separate free-design study.
+3. Before any authored preview, register the originals with `scripts/ui_sources.py`. Use `ui.mode=existing`, run `scripts/offline.py check PLAN.json` even with a custom renderer, and compare every state with its original. No fallback to a different mode, custom painting or raw FFmpeg when checks fail. A video of drawn layers is still authored.
+
+**Example — Telegram gift rental.** With only Telegram-iOS source and a mockup of the rental form, do not draw a profile, gift grid, gift detail or chat. Locate those original screens first. If unavailable, request one recording showing the profile → gifts → gift detail → existing offer UI → chat. Only the new rental controls and their state changes are design work.
 
 ## Choose the source before planning
 
@@ -17,7 +21,7 @@ For offline work declare `ui` in the plan, run `scripts/offline.py check PLAN.js
 
 1. Inspect the supplied app, design files and demo assets. Prefer existing upright phone footage for genuine scrolling, live media, text input and system transitions. Preserve its timestamps. Omit audio.
 2. With full-size screenshots or design exports, use them as plates. Separate sticky bars, moving content, foreground controls and masks. Use real image sequences where available. Mark authored movement as reconstructed.
-3. For an existing app without footage, reconstruct the baseline only from inspected implementation details and authentic resources. Show the source and proposed changes with the story. Call authored motion a prototype. Design freely only within genuinely new surfaces or an explicitly requested redesign. Never claim to run an iOS binary on Linux.
+3. Source code explains layout, assets, strings, conditions and transitions. Use it alongside the original frames. For an original product or explicit redesign, author new layers and identify them as a prototype. Never claim to run an iOS binary on Linux.
 
 Use [Offline execution](docs/offline.md) for all three routes. Simulator-only setup, native capture drivers, recording receipts and retake instructions below apply only to explicit Simulator work. Never synthesize a capture clock or fake a review to satisfy a gate.
 

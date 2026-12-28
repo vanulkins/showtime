@@ -87,7 +87,7 @@ def init_run(run_dir, app_path, simulator=None):
         "app_path": str(app_path),
         "simulator": simulator,
         "status": "planning",
-        "next_step": "Prepare the scenario.",
+        "next_step": "For existing app features, register genuine screens first (docs/app-ui.md). Prepare the scenario.",
         "artifacts": {},
     })
     run_dir.mkdir(parents=True, exist_ok=True)

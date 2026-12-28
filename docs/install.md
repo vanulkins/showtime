@@ -1,4 +1,6 @@
-The default installation is [offline](../README.md). Follow this page only for explicit native iOS capture.
+For CPU or Linux use the [skill instructions](../SKILL.md) and [offline setup](offline.md). Read [the source requirements](app-ui.md) before generating any existing app UI. A GitHub link and a feature mockup alone do not provide the app screens.
+
+The following setup applies only to explicit native iOS capture.
 
 # Optional Simulator installation
 

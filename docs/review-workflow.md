@@ -2,6 +2,10 @@
 
 Use this reference when saving a decision or preparing a new capture. User decisions are ordinary chat messages; the agent records their provenance and hashes.
 
+## Source evidence
+
+For an offline change to an existing app, [register the real screens](app-ui.md#register-originals-first) before approving the scenario. Add the `ui-sources/index.json` path and its SHA-256 to scenario files. Include the same index, screen layers and the result of `offline.py check` in the preparation evidence.
+
 ## Decisions
 
 A new video needs one user approval: the scenario, composition and timing before production. After that, prepare and internally review the actual materials, record, export and complete all [delivery checks](visual-acceptance.md#every-delivered-video). Send the finished video without requesting approval of a preview or storyboard. An independently changed scenario needs a new scenario decision. Changes to prepared materials within the approved story require updated evidence and internal review, not another user approval.

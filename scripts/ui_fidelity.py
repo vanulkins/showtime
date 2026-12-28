@@ -4,7 +4,9 @@ import math
 import re
 import subprocess
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageStat
+
+from ui_sources import INDEX, ORIGINS, registered
 
 from media_io import sha256
 
@@ -37,8 +39,19 @@ def read_frame(plan, folder, scene, frame):
     return Image.open(BytesIO(subprocess.check_output(cmd))).convert("RGB")
 
 
-def regions(reference, actual, viewport, boxes, name):
-    """Measure stable UI in point coordinates. Ignore authored areas outside the boxes."""
+def rectangle(box, viewport, size, name):
+    if (not isinstance(box, list) or len(box) != 4 or
+            not all(type(v) in (float, int) and math.isfinite(v) for v in box)):
+        raise ValueError(f"{name}: expected [x,y,width,height] in viewport points")
+    x, y, width, height = box
+    if min(x, y) < 0 or min(width, height) <= 0 or x+width > viewport[0] or y+height > viewport[1]:
+        raise ValueError(f"{name}: region outside the screen")
+    return tuple(round(v*s/d) for v, s, d in
+                 zip((x, y, x+width, y+height), size*2, tuple(viewport)*2))
+
+
+def regions(reference, actual, viewport, boxes, name, edits):
+    """Measure stable UI in point coordinates. Inspect the whole frame outside declared edits as well."""
     if not isinstance(boxes, list) or not boxes:
         raise ValueError(f"{name}: mark unchanged UI in preserve")
     w, h = viewport
@@ -50,14 +63,7 @@ def regions(reference, actual, viewport, boxes, name):
     a, b = [im.resize(size, Image.Resampling.LANCZOS) for im in (reference, actual)]
     results = []
     for box in boxes:
-        if (not isinstance(box, list) or len(box) != 4 or
-                not all(type(v) in (float, int) and math.isfinite(v) for v in box)):
-            raise ValueError(f"{name}: preserve needs [x,y,width,height] in viewport points")
-        x, y, width, height = box
-        if min(x, y) < 0 or min(width, height) <= 0 or x+width > w or y+height > h:
-            raise ValueError(f"{name}: preserve region outside the screen")
-        rect = tuple(round(v*s/d) for v, s, d in
-                     zip((x, y, x+width, y+height), size*2, (w, h)*2))
+        rect = rectangle(box, viewport, size, name+" preserve")
         left, top, right, bottom = rect
         sample = a.crop(rect)
         if min(right-left, bottom-top) < 8 or max(ImageStat.Stat(sample).stddev) < 5:
@@ -70,7 +76,31 @@ def regions(reference, actual, viewport, boxes, name):
             raise ValueError(f"{name}: original UI changed in {box} (mean {mean:.2f}, "
                              f"{changed:.1%} changed). Check alignment, assets and layout.")
         results.append(dict(box=box, mean=round(mean, 3), changed=round(changed, 5)))
-    return results
+    if not isinstance(edits, list):
+        raise ValueError(f"{name}: edits must be a list of changed rectangles")
+    mask = Image.new("L", size, 255)
+    for edit in edits:
+        x, y, right, bottom = rectangle(edit, viewport, size, name+" edits")
+        if x >= right or y >= bottom:
+            raise ValueError(f"{name}: empty edit")
+        ImageDraw.Draw(mask).rectangle((x, y, right-1, bottom-1), fill=0)
+    coverage = mask.histogram()[255] / (size[0] * size[1])
+    if coverage < .4 or max(ImageStat.Stat(a, mask).stddev) < 5:
+        raise ValueError(f"{name}: too little original UI remains. Use a closer genuine screen state.")
+    diff = ImageChops.difference(a, b)
+    # A small changed label may vanish in a full-screen mean. Check local tiles too.
+    side = max(24, size[0] // 6)
+    for y in range(0, size[1], side):
+        for x in range(0, size[0], side):
+            tile = (x, y, min(x+side, size[0]), min(y+side, size[1]))
+            visible = mask.crop(tile)
+            area = visible.histogram()[255]
+            if area < 64:
+                continue
+            changed = max(sum(band.histogram(visible)[33:]) for band in diff.crop(tile).split())
+            if changed > .08 * area or max(ImageStat.Stat(diff.crop(tile), visible).mean) > 8:
+                raise ValueError(f"{name}: original UI changed outside edits near pixel {x},{y}")
+    return results, round(coverage, 4)
 
 
 def check_ui(plan, folder, scene):
@@ -80,6 +110,8 @@ def check_ui(plan, folder, scene):
         raise ValueError("Missing ui. For an existing app collect per-screen references first. "
                          "See docs/app-ui.md before check or render.")
     mode = required(ui, "mode", "ui")
+    if mode != "existing" and (folder / INDEX).exists():
+        raise ValueError("Registered app screens require existing mode, including in custom MP4 plans")
     report = dict(mode=mode, inputs={}, screens=[], visual_review="required")
     if mode in ("original", "redesign", "capture"):
         if mode == "capture" and scene is not None:
@@ -104,6 +136,11 @@ def check_ui(plan, folder, scene):
     screens = ui.get("screens")
     if not isinstance(screens, list) or not screens:
         raise ValueError("List every existing screen and result state in ui.screens")
+    registry = registered(folder)
+    report["inputs"][f"{INDEX}/index.json"] = sha256(folder / INDEX / "index.json")
+    for key in ("app", "repository", "revision"):
+        if registry.get(key) != ui.get(key):
+            raise ValueError(f"UI source index mismatch: {key}")
     checks = set()
     last = -1
     for item in screens:
@@ -115,11 +152,12 @@ def check_ui(plan, folder, scene):
         last = frame
         required(item, "changes", name)
         origin = required(item, "origin", name)
-        if origin not in ("screenshot", "recording", "design", "reconstruction"):
-            raise ValueError(f"{name}: a concept mockup is not an existing screen reference")
-        required(item, "provenance", name)
-        if origin == "reconstruction" and "repository" not in ui:
-            raise ValueError(f"{name}: a reconstruction needs the app repository and revision")
+        if origin not in ORIGINS:
+            raise ValueError(f"{name}: use registered user, official or native sources. "
+                             "A reconstruction or concept mockup cannot serve as its own baseline")
+        entry = registry["screens"].get(name)
+        if not entry or entry["origin"] != origin or item.get("reference") != entry["reference"]:
+            raise ValueError(f"{name}: use its independently registered reference")
         if "sources" in item and "repository" not in ui:
             raise ValueError(f"{name}: include the repository and revision for code references")
         if "repository" in ui:
@@ -131,19 +169,23 @@ def check_ui(plan, folder, scene):
                 symbol = required(src, "symbol", name)
                 if symbol not in path.read_text(encoding="utf-8"):
                     raise ValueError(f"{name}: cannot find {symbol} in {path.name}")
-            if origin == "reconstruction":
-                required(item, "measurements", name)
-                assets = item.get("assets")
-                if not isinstance(assets, list) or not assets:
-                    raise ValueError(f"{name}: include the real UI artwork or theme resources")
-                for asset in assets:
-                    check_file(folder, asset, report["inputs"])
         path = check_file(folder, required(item, "reference", name), report["inputs"])
+        if report["inputs"][item["reference"]] != entry["sha256"]:
+            raise ValueError(f"{name}: registered UI reference changed")
         with Image.open(path) as image:
             reference = image.convert("RGB")
-        actual = read_frame(plan, folder, scene, frame)
-        measured = regions(reference, actual, plan["viewport"], item.get("preserve"), name)
-        report["screens"].append(dict(name=name, frame=frame, origin=origin, regions=measured))
+        # A genuine opening still must not authorize an invented screen at the tap.
+        samples = {frame}
+        samples.update(max(0, e["frame"]-1) for e in plan["events"] if e.get("screen") == name)
+        for sample in sorted(samples):
+            actual = read_frame(plan, folder, scene, sample)
+            measured, coverage = regions(reference, actual, plan["viewport"], item.get("preserve"),
+                                         f"{name} frame {sample}", item.get("edits", []))
+            report["screens"].append(dict(name=name, frame=sample, origin=origin, regions=measured,
+                                          compared_fraction=coverage))
+    missing = set(registry["screens"]) - checks
+    if missing:
+        raise ValueError(f"Missing registered state(s): {sorted(missing)}")
     for event in plan["events"]:
         if event.get("screen") not in checks:
             raise ValueError(f"{event['id']}: identify the source screen in event.screen")

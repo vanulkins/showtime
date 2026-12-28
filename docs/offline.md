@@ -38,19 +38,19 @@ The RGB comparison is optional for layered plans. It replays every frame of the 
 }
 ```
 
-An example with two screenshots follows. The second screen enters from the right and returns. Adapt the transition to the actual product. If both screens include a status bar, clip the moving page below it.
+For the two-screen example below, first [register the originals](app-ui.md#register-originals-first) as `list` and `item` from user screenshots for Example app. The second screen enters from the right and returns. Use screens with the same status bar. Adapt the transition to the actual product. If both screens include a status bar, clip the moving page below it.
 
 ```json
 {
   "version": 1, "viewport": [402,874], "scale": 3, "frames": 300,
   "layout": "full", "palette": "sage", "device": "iphone-17-pro-silver",
   "ui": {"mode":"existing","app":"Example app","screens":[
-    {"name":"list","frame":0,"origin":"screenshot","provenance":"User list screenshot","reference":"list.png","changes":"Open item","preserve":[[0,60,402,360]]},
-    {"name":"item","frame":134,"origin":"screenshot","provenance":"User detail screenshot","reference":"item.png","changes":"Return to list","preserve":[[0,60,402,360]]}
+    {"name":"list","frame":0,"origin":"user","reference":"ui-sources/list.png","changes":"Open item","preserve":[[0,60,402,360]]},
+    {"name":"item","frame":134,"origin":"user","reference":"ui-sources/item.png","changes":"Return to list","preserve":[[0,60,402,360]]}
   ]},
   "layers": [
-    {"image":"list.png","keys":[[0,0,0,402,874,1,0]]},
-    {"image":"item.png","clip":[0,60,402,814],
+    {"image":"ui-sources/list.png","keys":[[0,0,0,402,874,1,0]]},
+    {"image":"ui-sources/item.png","clip":[0,60,402,814],
      "keys":[[72,402,0,402,874,1,0,"decelerate"],[100,0,0,402,874,1,0],
              [251,0,0,402,874,1,0],[279,402,0,402,874,1,0]]}
   ],
