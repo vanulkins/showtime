@@ -206,6 +206,8 @@ def main():
     p.add_argument("--revision")
     p.add_argument("--width", type=int, default=402)
     p.add_argument("--keys", nargs="+", required=True)
+    p.add_argument("--profile-style", choices=["classic"], required=True,
+                   help="Explicit classic component probe only. Use telegram_profile.py for a full v2 profile.")
     args = p.parse_args()
     rev = args.revision or git(args.checkout, "rev-parse", "HEAD").strip()
     repo = Checkout(args.checkout, REPO, rev)

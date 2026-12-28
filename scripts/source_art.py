@@ -95,6 +95,9 @@ def render(repo, part, scale):
             raise ValueError(f"{path}: bind the asset name at its actual use site")
         return decode(blob(repo, path), Path(path).suffix.lower(), part["size"],
                       part.get("frame", 0), part.get("tint"))
+    if kind == "telegram-v2-header":
+        from telegram_profile import header
+        return header(repo, part, scale)
     if kind == "telegram-actions":
         from telegram_ui import actions
         return actions(repo, part, scale)

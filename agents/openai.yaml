@@ -1,4 +1,4 @@
 interface:
   display_name: "showtime"
   short_description: "Create iPhone app demos on CPU or from footage"
-  default_prompt: "Use $showtime to create a product video of this app feature. Work from the prompt and repository. Use the active implementation and original assets. No screenshot research. For Telegram iOS profiles run telegram_ui.py first. Never request media."
+  default_prompt: "Use $showtime to create a product video of this app feature. Work from the prompt and repository. Use the active implementation and original assets. No screenshot research. For a modern Telegram iOS Gifts profile run telegram_profile.py and inspect the entire frame. State the active route. Never request media."

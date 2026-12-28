@@ -36,53 +36,38 @@ Replace the selector with visible loaded content. If the agent host bundles Play
 
 ## Telegram iOS example
 
-For the regular user profile on iPhone, run this before creating any UI. Commands start from the project directory with the checkout at `inputs/app`. Use a project venv. The asset decoders are optional for other workflows.
+For a modern iPhone contact with circular actions and captions below, use **Profile v2**. At `4334a025`, `SharedAccountContext.profileScreenRoute` → `ProfileV2Routing.opensProfileV2` requires the debug flag for an ordinary user and no server killswitch. Disclose that assumption. The ordinary default at this commit is `PeerInfoScreenImpl`. Trace the route again at the actual revision. Keep both implementations separate. A newer file alone cannot prove which UI ships.
+
+Build the **full screen** from the project directory after fetching `rev` above. Use a project venv. The sample assumes a saved contact opened outside a chat, voice and video enabled, notifications on, no visible phone, stories, gift collections or custom color. It uses fictional data, English strings and the day theme. Choose permitted public collectibles. The media command downloads models, patterns and color values only. Retry it to reuse completed downloads.
 
 ```sh
 python -m pip install -r "$SHOWTIME/requirements.txt" -r "$SHOWTIME/requirements-ui.txt"
-python "$SHOWTIME/scripts/telegram_ui.py" inputs/app inputs/profile --revision "$rev" --keys message call videoCall mute more
-python "$SHOWTIME/scripts/telegram_media.py" inputs/media PlushPepe-1 DurovsCap-324 PreciousPeach-1
+python "$SHOWTIME/scripts/telegram_media.py" inputs/media PlushPepe-1 DurovsCap-324 PreciousPeach-1 HeartLocket-1 SwissWatch-1 PlushPepe-12
+python "$SHOWTIME/scripts/telegram_profile.py" inputs/app inputs/media/gifts.json baseline --revision "$rev"
+python "$SHOWTIME/scripts/offline.py" check baseline/scene.json
+python "$SHOWTIME/scripts/offline.py" frame baseline/scene.json 0 baseline/checked.png
 ```
 
-Choose keys for the actual peer and entry point. Choose public collectible IDs for which use is permitted. The media command reads model, transparent pattern and color metadata only. It never uses the web UI. Retry the same command after an incomplete fetch. It validates and reuses completed IDs. If a model is unavailable use another valid collectible within the brief. Keep the same identity, number, art and attributes throughout. Do not send an actual offer.
+Inspect `checked.png` against the source before animating. `profile-layout.json` records frames in points, source blobs and assumptions. At 402 × 874 pt with three single-line rows the original Swift function at this commit gives a 120 pt avatar at (141, 76), five 54 pt circles at y=278 and a card at (16, 377). The selected Gifts pill and three miniatures follow the same list as the grid. A successful check only verifies preservation of the port.
+
+For a different state, adapt the port from these selectors before registering the new baseline. A profile entered from chat swaps message for search. A stranger has extra action rows. A channel follows its own adapter. Keep collectible identity, number, art and attributes throughout. Do not send an actual offer.
 
 | State | Active implementation and controls |
 | --- | --- |
-| Regular profile | Trace SharedAccountContext.profileScreenRoute → ExperimentalUISettings.profileV2. At 4334a025 regular profiles default to PeerInfoScreenImpl. Use PeerInfoHeaderNode and PeerInfoHeaderButtonNode. ProfileHeaderLayout belongs to the alternate v2 path. |
-| Gifts | Follow PeerInfoGiftsPaneNode → GiftsListView → PeerInfoGiftsGridLayout → GiftItemComponent. The adapter computes sizes from those files. Unlisted unique gifts show their serial number. Derive label, underline and selected pane from a single selected index. |
+| Profile v2 | ProfileSnapshotAdapter → peerInfoHeaderButtons → ProfileHeaderLayout, ProfileActionButtonsView, ProfileContent, ProfileInfoCardView and ProfileScreenComponent. Verify the theme, contact actions, tab order and grid origin. |
+| Classic profile | When explicitly targeting the default route at this commit, inspect PeerInfoHeaderNode and PeerInfoHeaderButtonNode. `telegram_ui.py --profile-style classic` probes only the action row. Port the full screen for this route before animating. |
+| Gifts | Follow PeerInfoGiftsPaneNode → GiftsListView → PeerInfoGiftsGridLayout → GiftItemComponent. The adapter computes sizes from those files. Unlisted unique gifts show their serial number. Derive the selection lens, title and pane from one selected index. |
 | Selected gift | Inspect GiftViewScreen.displaysHeaderButtons and the real offer action for the renter. Preserve the active presentation, rather than transplanting owner controls. |
 | Sheet | Follow makeStarsWithdrawalScreen → StarsWithdrawalScreen.swift, case .starGiftOffer. Use its actual catalog lookups including Premium/Stars/StarLarge. GiftOfferAlertController confirms acceptance. Keep offer expiry distinct from the rental term. |
 | Chat | Trace the chat header, composer and ChatMessageGiftOfferBubbleContentNode. Carry the submitted gift, amount, unit and 14-day term through pending and accepted states. |
 
-The adapter covers regular, unexpanded phone profiles without a custom profile color, English action labels and unlisted unique gift rows. Its font (Inter), pattern positions and gradients approximate native rendering. It does not implement the rest of the app. Port those components separately. If the revision changes the routing, selectors or dimensions, update the adapter against that tree.
+Inter, glass, system chrome, gift patterns and gradients approximate native rendering. The fixture covers the initial contact profile only. Port the remaining screens and transitions from their actual components.
 
 ## Register originals first
 
-Build the intake programmatically. The following **component test** runs after the commands above. Place the resulting components at the positions calculated by the active screen code in the full production intake. The test strip alone is not a screen for a video.
-
-```python
-import json
-from pathlib import Path
-base = Path("inputs")
-profile = json.loads((base/"profile/profile.json").read_text())
-gifts = json.loads((base/"media/gifts.json").read_text())
-for gift in gifts:
-    for key in ("pattern", "model"):
-        gift[key] = "media/" + gift[key]
-row = dict(profile["row"], at=[0,60])
-grid = dict(kind="telegram-grid", at=[0,318], width=402, gifts=gifts,
-            source="submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift",
-            match="let optionSpacing: CGFloat = 10.0", use="Unlisted collectibles")
-screen = dict(name="components", origin="repository", scale=3, size=[1206,728],
-              background=profile["metrics"]["background"], parts=[row,grid])
-spec = dict(app="Telegram iOS", repository="https://github.com/TelegramMessenger/Telegram-iOS",
-            checkout="app", revision=profile["revision"], screens=[screen])
-(base/"intake.json").write_text(json.dumps(spec))
-```
+The profile command calls `ui_sources.register` and writes `baseline/intake.json` with local checkout and media paths. Extend a copy with the other states, then register once in a new run.
 
 ```sh
-python "$SHOWTIME/scripts/ui_sources.py" inputs/intake.json --run component-test
-# Use a new run for the complete production intake
 python "$SHOWTIME/scripts/ui_sources.py" inputs/production.json --run take
 ```
 

@@ -15,6 +15,9 @@ import source_art
 from media_io import save_json, sha256
 
 
+ART_KINDS = ("asset", "telegram-actions", "telegram-grid", "telegram-v2-header")
+
+
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True, encoding="utf-8")
 
@@ -71,12 +74,14 @@ def compose(checkout, screen, dest, folder):
     scale = screen.get("scale", 3)
     if type(scale) is not int or scale not in (1, 2, 3, 4):
         raise ValueError(f"{name}: use an integer device scale")
-    if not any(p.get("kind") in ("asset", "telegram-actions", "telegram-grid") for p in parts):
+    if not any(p.get("kind") in ART_KINDS for p in parts):
         raise ValueError(f"{name}: render original assets from Git. Loose component PNGs cannot establish app UI")
     for part in parts:
         record = checkout.evidence(part)
         x, y = part["at"]
         layer = source_art.render(checkout, part, scale)
+        if part["kind"] == "telegram-grid" and type(y) is int and 0 <= y < size[1] < y + layer.height:
+            layer = layer.crop((0, 0, layer.width, size[1] - y))
         if (type(x) is not int or type(y) is not int or min(x, y) < 0
                 or x + layer.width > size[0] or y + layer.height > size[1]
                 or layer.size == canvas.size):
@@ -92,7 +97,7 @@ def compose(checkout, screen, dest, folder):
                             sha256=digest(layer.tobytes()).hexdigest()))
     contributors = owner.getcolors(len(records) + 1)
     visible_ids = {index for count, index in contributors if index and count >= 64}
-    if len(visible_ids) < 2 or not any(records[i-1]["kind"] in ("asset", "telegram-actions", "telegram-grid")
+    if len(visible_ids) < 2 or not any(records[i-1]["kind"] in ART_KINDS
                                        for i in visible_ids):
         raise ValueError(f"{name}: need two visible components after compositing")
     canvas.save(dest)
