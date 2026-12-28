@@ -1,6 +1,6 @@
 # showtime execution
 
-Commands assume `SHOWTIME` is the resolved skill root and `RUN_DIR` is the video's absolute working directory. Discover the app, simulator and input driver from the task; use script `--help` for additional options.
+Commands assume `SHOWTIME` is the resolved skill root and `RUN_DIR` is the video's absolute working directory. Use [offline execution](offline.md) by default. Identify the simulator and input driver only for explicitly requested Simulator capture.
 
 ## Story
 
@@ -12,7 +12,7 @@ For Simulator work or requested sign-off present the story, composition and timi
 
 ## Capture
 
-For new videos, verify that the simulator's actual device type matches the selected approved iPhone 17 or 18 family mockup; see [Preparation](preparation.md#phone-and-background). Verify a local app installation against its build with `scripts/verify_simulator_install.py`. Rehearse and reset the actual scene. Obtain coordinates from the current UI and use the full viewport in points.
+For Simulator capture, verify that the simulator's actual device type matches the selected approved iPhone 17 or 18 family mockup; see [Preparation](preparation.md#phone-and-background). Verify a local app installation against its build with `scripts/verify_simulator_install.py`. Rehearse and reset the actual scene. Obtain coordinates from the current UI and use the full viewport in points.
 
 ```bash
 python3 "$SHOWTIME/scripts/record_simulator.py" --simulator "$SIMULATOR_ID" --output "$RUN_DIR/raw.mp4" --scenario "$RUN_DIR/scenario.json" --prepared-content "$RUN_DIR/prepared-content.json" --approval-dir "$RUN_DIR/approvals" --tail-sentinel

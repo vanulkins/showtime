@@ -1,4 +1,16 @@
-For CPU or Linux use the [skill instructions](../SKILL.md) and [offline setup](offline.md). Read [the source requirements](app-ui.md) before generating any existing app UI. A prompt and accessible repo suffice. The agent obtains or builds the baseline. For source-based registration install Git.
+# CPU rendering (default)
+
+Use Git, Python 3.12 with venv, and FFmpeg with ffprobe. On Linux or macOS, run:
+
+```sh
+git clone https://github.com/vanulkins/showtime.git ~/showtime
+cd ~/showtime
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python scripts/showtime_doctor.py
+```
+
+For PDF, SVG or TGS assets, also run `.venv/bin/python -m pip install -r requirements-ui.txt`. Give your agent [the skill](../SKILL.md), your scenario and the app repository. See [source requirements](app-ui.md) and [offline rendering](offline.md).
 
 The following setup applies only to explicit native iOS capture.
 

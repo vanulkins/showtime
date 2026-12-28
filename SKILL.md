@@ -32,7 +32,7 @@ For an offline creation request, follow the user's scenario and framing. Infer a
 
 ## Defaults and boundaries
 
-- Record the simulator at its native cadence. Watch scrolls and transitions at normal speed. Retake if the captured motion visibly stutters.
+- For explicitly requested Simulator capture, record at the simulator’s native cadence. Watch scrolls and transitions at normal speed. Retake if the captured motion visibly stutters.
 - Let the requested scenario determine the length. Always produce a 1920×1920, constant-60-fps MP4 master with a readable result and a loop. Deliver MP4 by default. No editorial titles or captions; app text stays visible.
 - For a requested GIF, use `scripts/showtime_gif.py export MASTER.mp4 OUTPUT.gif` and follow [mobile GIF checks](docs/visual-acceptance.md#mobile-gif). Keep 1920×1920 by default. Do not silently shrink for file size or deliver a preview as the final animation. Check the narrowest on-screen UI throughout a zoom. Inspect the actual GIF at phone size. Deliver the requested format and keep the master for future exports.
 - Write the review copy of the user’s scenario, the saved scenario and on-screen content in English unless explicitly requested otherwise. Set `content.language` accordingly in both manifests. Explanations outside the scenario follow the user's conversation language.
@@ -58,6 +58,7 @@ Before production, run `scripts/showtime_doctor.py`; add `--record --axe <driver
 
 | Task | Reference |
 | --- | --- |
+| Render a demo on CPU (default) | [Offline execution](docs/offline.md) |
 | Plan a story, capture, edit or export | [Execution](docs/showtime-execution.md) — load the relevant section |
 | Prepare a scene or storyboard | [Preparation](docs/preparation.md) — visual rules and evidence before review |
 | Save approvals or authorize a correction | [Manifest and approval contracts](docs/review-workflow.md) |
