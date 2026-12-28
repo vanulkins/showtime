@@ -137,6 +137,7 @@ def build(out):
                 layout="full", device="iphone-17-pro-silver", palette="sage",
                 background=PAPER, layers=layers,
                 events=[dict(id="open",frame=72,x=238,y=324),dict(id="back",frame=261,x=41,y=89)])
+    plan["ui"] = {"mode": "original", "brief": "Original trails renderer exercise, no target app."}
     (out/"scene.json").write_text(json.dumps(plan, indent=2)+"\n")
 
 

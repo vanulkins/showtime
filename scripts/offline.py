@@ -13,6 +13,7 @@ import tempfile
 import compose_pilot as stage
 from gesture_timing import gesture_frame_map
 from layers import Scene, finite
+from ui_fidelity import check_ui
 from media_io import save_json, sha256
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,8 +120,11 @@ def encode(scene, target):
 
 
 def render(path, out):
+    plan_hash = sha256(path)
     plan = json.loads(path.read_text(encoding="utf-8"))
     scene, config, journal = validate(plan, path.parent)
+    inputs = scene.assets if scene else {plan["video"]: sha256(path.parent/plan["video"])}
+    fidelity = check_ui(plan, path.parent, scene)
     if out.exists():
         raise ValueError(f"Use a new take directory. Already exists: {out}")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -129,14 +133,15 @@ def render(path, out):
         save_json(tmp/"profile.json", config)
         save_json(tmp/"events.json", journal)
         save_json(tmp/"plan.json", plan)
+        save_json(tmp/"ui-check.json", fidelity)
         source = tmp/"screen.mp4" if scene else path.parent/plan["video"]
-        inputs = scene.assets if scene else {plan["video"]: sha256(source)}
         if scene:
             encode(scene, source)
-        if any(sha256(path.parent/k) != v for k, v in inputs.items()):
+        if sha256(path) != plan_hash or any(sha256(path.parent/k) != v
+                for group in (inputs, fidelity["inputs"]) for k, v in group.items()):
             raise ValueError("Source changed during rendering")
         save_json(tmp/"source.json", dict(mode="layers" if scene else "video",
-                  plan=str(path), plan_sha256=sha256(path), inputs=inputs,
+                  plan=str(path), plan_sha256=plan_hash, inputs=inputs,
                   visual_review="unverified", screen_sha256=sha256(source)))
         # Retain this complete take for reuse even if the stage fails.
         tmp.rename(out)
@@ -181,7 +186,8 @@ def main():
         with args.png.open("xb") as f:
             scene.draw(scene.state(args.index)).save(f, "PNG")
     else:
-        print(json.dumps(dict(mode="layers" if scene else "video", frames=plan["frames"],
+        fidelity = check_ui(plan, path.parent, scene)
+        print(json.dumps(dict(ui=fidelity, mode="layers" if scene else "video", frames=plan["frames"],
                               geometry=stage.geometry(config), **journal), indent=2))
 
 

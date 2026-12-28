@@ -8,6 +8,10 @@ Ask what the frames show: context, feature entry, action, result, believable sur
 
 The author checks motion previews under [Preparation](preparation.md); still-frame comprehension does not establish animation quality.
 
+## Existing app comparison
+
+After the blind story review, compare each screen with its [original UI evidence](app-ui.md) side by side. Check profile and scroll states, icons, fonts, colors, navigation, actual artwork and controls. Include intermediate frames and result states. Look for invented elements, repeated or mislabeled assets, clipping, horizontal corruption and broken blending. Record the reference, timestamp and intentional differences. Reject any unexplained change. A convincing story and a passing codec report do not prove app fidelity.
+
 ## Every delivered video
 
 Apply this full checklist to the first video sent to the user and every revision. Watch the actual encoded export at normal speed and several uninterrupted loops; frame samples alone do not satisfy motion review. Check:

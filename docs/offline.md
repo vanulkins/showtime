@@ -1,13 +1,13 @@
 # Offline execution
 
-Use this route by default. It runs locally on the host that has the files. A text prompt is a brief for the agent to create a scene. The CLI renders explicit timelines. There is no model download, UI automation, Apple runtime, network call or real-time screen recording.
+Use this route by default. It runs locally on the host that has the files. For a named app follow [Existing app UI](app-ui.md) first. A prompt specifies the change. The original product determines the existing screens. The CLI renders explicit timelines. There is no model download, UI automation, Apple runtime, network call or real-time screen recording.
 
 ## Workflow for the agent
 
 1. Ask for missing scenario and framing choices as in [SKILL.md](../SKILL.md). Start from the provided project or media. Find the shortest path from context through feature entry to action, readable result and loop. Identify what the app already renders. Show the planned source, composition, timing and any reconstructed elements with the story. Record the actual scenario decision following [review-workflow.md](review-workflow.md).
 2. Keep inputs in a new run directory. For an existing upright SDR phone capture, use `video`. Measure its viewport in app points and locate contacts from the actual UI. Confirm the model, dimensions, orientation, cadence and missing states. For VFR retain the real display times. For cuts use the reviewed observations and protected intervals in [the edit guide](showtime-execution.md#edit). Translate only the resulting tap and long-press events onto the edited clock. Do not invent interactions or insert a second ring over a recorded one.
-3. For an authored scene build a Python asset generator in the run, starting with [Trails](../examples/trails/build.py) or a minimal screen below. Read [phone_ui.py](../scripts/phone_ui.py) for point-based labels, paths, glass and a 402-point status bar. Import the helpers by adding the resolved skill's scripts directory to the generator's Python path. Use the project's licensed font or the included Inter. Respect the source viewport, safe areas, scale, texture and text metrics. The mockup already has an island. Never add duplicate hardware, status or keyboard layers.
-4. Save the plan, run `check`, then inspect source frames with `frame` for context, entry, action, result and transition interiors. Verify targets against the returned stage geometry. Retain the exact source, plan, timing notes and review evidence. Use the internal storyboard and delivery criteria in [visual-acceptance.md](visual-acceptance.md). A reconstruction requires the same motion and legibility checks and an explicit account of differences from reference. Native driver evidence applies only to actual native input. Never label an unreviewed output as approved.
+3. For original products [Trails](../examples/trails/build.py) demonstrates layer mechanics. For existing products preserve the verified baseline and author only the requested differences. Read [phone_ui.py](../scripts/phone_ui.py) for point-based labels, paths, glass and a 402-point status bar. Import the helpers by adding the resolved skill's scripts directory to the generator's Python path. Use the project's licensed font or the included Inter. Respect the source viewport, safe areas, scale, texture and text metrics. The mockup already has an island. Never add duplicate hardware, status or keyboard layers.
+4. Add [UI evidence](app-ui.md#evidence-in-the-offline-plan) to every plan, run `check`, then inspect source frames with `frame` for context, entry, action, result and transition interiors. Verify targets against the returned stage geometry. Retain the exact source, plan, timing notes and review evidence. Use the internal storyboard and delivery criteria in [visual-acceptance.md](visual-acceptance.md). A reconstruction requires the same motion and legibility checks and an explicit account of differences from reference. Native driver evidence applies only to actual native input. Never label an unreviewed output as approved.
 5. Produce a new take. Inspect the decoded MP4, including every loop seam, tap contact, partial transition, clipping, keyboard and final reading interval. Report the source type, only completed checks and remaining uncertainty. Preserve the plan directory alongside the take. The snapshot in the take still resolves media relative to the original plan directory shown in `source.json`.
 
 ## Commands
@@ -33,6 +33,7 @@ The RGB comparison is optional for layered plans. It replays every frame of the 
   "version": 1, "viewport": [402,874], "frames": 300,
   "layout": "full", "palette": "pastel", "device": "iphone-17-pro-silver",
   "video": "screen.mov",
+  "ui": {"mode": "capture", "origin": "User-supplied unedited recording screen.mov"},
   "events": [{"id":"save","frame":72,"x":351,"y":88}]
 }
 ```
@@ -43,14 +44,18 @@ An example with two screenshots follows. The second screen enters from the right
 {
   "version": 1, "viewport": [402,874], "scale": 3, "frames": 300,
   "layout": "full", "palette": "sage", "device": "iphone-17-pro-silver",
+  "ui": {"mode":"existing","app":"Example app","screens":[
+    {"name":"list","frame":0,"origin":"screenshot","provenance":"User list screenshot","reference":"list.png","changes":"Open item","preserve":[[0,60,402,360]]},
+    {"name":"item","frame":134,"origin":"screenshot","provenance":"User detail screenshot","reference":"item.png","changes":"Return to list","preserve":[[0,60,402,360]]}
+  ]},
   "layers": [
     {"image":"list.png","keys":[[0,0,0,402,874,1,0]]},
     {"image":"item.png","clip":[0,60,402,814],
      "keys":[[72,402,0,402,874,1,0,"decelerate"],[100,0,0,402,874,1,0],
              [251,0,0,402,874,1,0],[279,402,0,402,874,1,0]]}
   ],
-  "events": [{"id":"open","frame":69,"x":90,"y":220},
-             {"id":"back","frame":248,"x":38,"y":84}]
+  "events": [{"id":"open","screen":"list","frame":69,"x":90,"y":220},
+             {"id":"back","screen":"item","frame":248,"x":38,"y":84}]
 }
 ```
 

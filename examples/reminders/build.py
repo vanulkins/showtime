@@ -110,6 +110,7 @@ def build(out):
                                                   [145,0,874,402,324,1,0],[295,0,874,402,324,1,0,"decelerate"],
                                                   [326,0,550,402,324,1,0]])],
               events=[dict(id="add",x=366,y=365,frame=111),dict(id="new",x=173,y=806,frame=292)])
+    plan["ui"] = {"mode": "original", "brief": "Original reminders renderer exercise, no target app."}
     (out/"scene.json").write_text(json.dumps(plan,indent=2)+"\n")
 
 

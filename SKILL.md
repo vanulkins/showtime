@@ -1,11 +1,15 @@
 ---
 name: showtime
-description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. Use real footage, app screenshots, editable UI layers or explicitly requested Simulator capture.
+description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. Preserve the real interface of a named app using its repository, original assets and screen references.
 ---
 
 # showtime
 
-Demonstrate one product benefit. Preserve the actual app UI wherever source material exists. Continue existing work at the relevant stage; reuse footage when it supports the requested change.
+**A named app or repository means preserve its original UI by default.** The user never needs to say “use the real interface”. Adding a feature authorizes only the new feature and its necessary layout changes. A sample of a new sheet applies only to that sheet. Preserve all surrounding screens unless the user explicitly requests a redesign.
+
+**Before drawing any existing app, read [Existing app UI](docs/app-ui.md).** Open the supplied repository, pin the revision and inspect the actual components, layout, theme, strings and assets for **every** screen and state. First reproduce the unchanged app. Use real frames where available. Never invent existing screens from a prompt, imitate them with a generic iOS template or treat a phone mockup as proof of fidelity. If a required screen still lacks evidence after inspection, ask for that specific reference before rendering it. Do not silently downgrade.
+
+For offline work declare `ui` in the plan, run `scripts/offline.py check PLAN.json` even with a custom renderer, and compare the actual frames with their sources. Keep the report with the take. An MP4 of drawn layers is still a reconstruction. Reject unexplained visual differences even when timing and resolution pass.
 
 ## Choose the source before planning
 
@@ -13,14 +17,14 @@ Demonstrate one product benefit. Preserve the actual app UI wherever source mate
 
 1. Inspect the supplied app, design files and demo assets. Prefer existing upright phone footage for genuine scrolling, live media, text input and system transitions. Preserve its timestamps. Omit audio.
 2. With full-size screenshots or design exports, use them as plates. Separate sticky bars, moving content, foreground controls and masks. Use real image sequences where available. Mark authored movement as reconstructed.
-3. From a prompt or source code alone, build a matching scene in the run directory with the project's licensed assets and the [offline toolkit](docs/offline.md). Show the proposed source mode with the story. Call it a prototype. If exact native behavior is essential and the relevant screens or recording are absent, explain the missing evidence and ask for the smallest source that would resolve it. Never claim to run an iOS binary on Linux.
+3. For an existing app without footage, reconstruct the baseline only from inspected implementation details and authentic resources. Show the source and proposed changes with the story. Call authored motion a prototype. Design freely only within genuinely new surfaces or an explicitly requested redesign. Never claim to run an iOS binary on Linux.
 
 Use [Offline execution](docs/offline.md) for all three routes. Simulator-only setup, native capture drivers, recording receipts and retake instructions below apply only to explicit Simulator work. Never synthesize a capture clock or fake a review to satisfy a gate.
 
 ## Starting a new video
 
-1. Ask the user for their scenario and wait for it. Use the scenario they supply.
-2. Once the scenario is available, ask which framing they want: top crop (`crop-top`), bottom crop (`crop-bottom`), or the whole phone (`full`). Wait for their choice before preparing the story for review.
+1. Use the supplied scenario. Ask for it only if missing. For existing apps include the screen list, evidence and proposed changes in the plan.
+2. Use the framing they already specified, including changes of framing during one video. If missing, ask which framing they want: top crop (`crop-top`), bottom crop (`crop-bottom`), or the whole phone (`full`). Wait for their choice before preparing the story for review.
 3. Obtain approval of the scenario, composition and timing. Then prepare and internally review the actual scene, render or record, export and complete [Visual acceptance](docs/visual-acceptance.md) before sending the finished video. There is no separate user-facing preview or storyboard approval stage.
 
 Ask one question at a time, in the conversation language. Treat information already supplied by the user as answered.
