@@ -49,5 +49,5 @@ class MediaTests(unittest.TestCase):
 
     def test_documented_asset_recipe(self):
         docs = (Path(__file__).resolve().parents[1] / "docs/app-ui.md").read_text()
-        example = json.loads(docs.split("## Register originals first", 1)[1].split("```json")[1].split("```")[0])
+        example = json.loads(docs.split("```json")[1].split("```")[0])
         self.assertIn("StarLarge", example["match"])

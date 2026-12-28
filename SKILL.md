@@ -1,16 +1,18 @@
 ---
 name: showtime
-description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. For an existing app or site, capture reachable states from the running app with runtime_ui.py. Use the active implementation and original assets from the pinned revision without requesting media.
+description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. For an existing app or site, work from a prompt and repository alone. Use the active implementation and original assets from the pinned revision without requesting media.
 ---
 
 # showtime
 
-## Repository provided? Run the app first
+## Repository provided? Start with the actual implementation
 
-1. Read [runtime capture](docs/app-ui.md). Fetch the requested commit or current default branch. Run `python scripts/runtime_ui.py CHECKOUT`. Confirm the actual entry point, viewer, flags, locale, theme, platform and data. A build marker is only a hint.
-2. Write a navigation route from the real controls. Run `python scripts/runtime_ui.py CHECKOUT route.json NEW_RUN`. Reuse the generated plan and registered pixels for every existing state. Do not write screen renderers, trace screenshots, use marketing art, search old references or reuse a previous mock. A supplied concept guides only the requested change. Never request media.
-3. If blocked, try the project's own test harness and fixtures on the same platform. If no compatible runtime, data or authorized session exists, report exactly what is missing and which states were reachable. Preserve the route. Do not silently switch platforms, boot a simulator, authorize a reconstruction yourself or bypass the gate by changing modes.
-4. Only animate the requested difference in bounded edit regions. Use `scripts/offline.py check` and `frame` before previews. Verify the actual state and geometry, then inspect the final render. Captured stills do not establish native transition timing. Only use source ports and `--allow-reconstruction` for explicitly requested approximations. Label them clearly.
+**Use code first, before drawing anything. Never search for or measure screenshots, blog demos, store artwork, old attempts or marketing videos, even for inspiration.** A user sketch guides only the requested change. No user media is needed. Ignore capture prerequisites and discard stale crops from earlier attempts when resuming.
+
+1. Read [Existing app UI](docs/app-ui.md). Fetch the requested commit or current default branch. Verify the SHA and trace navigation, default flags, viewer state, theme, strings, geometry, animations and asset lookups. A downloaded repo and a matching symbol do not establish fidelity.
+2. Run the actual website locally in a mobile browser. For native code on CPU port the active components from Git. **Trace the actual screen factory and every overlay, including which menu implementation receives the call.** For [Telegram Gifts](docs/app-ui.md#telegram-ios-example) verify the profile, tile, GiftViewScreen and stock context menu separately before adding an action. Profile v2 is opt-in at 4334a025. Never assume a sample fixture is the shipping default. Match the requested viewer, language and entry point. Never substitute a button strip or mix two profile implementations. Use the actual asset catalog and animation files. No freehand icons, Twemoji, imaginary controls, raster crops, invented layout values or hand-painted replacement screens.
+3. Before any scene preview register the base with `scripts/ui_sources.py`. Use `ui.mode=existing`, then `scripts/offline.py check` and `frame` for every preview, including custom video. Do not send raw generator images. If a component is unsupported, extend the source port in the project from the active implementation. Keep the original run intact. Do not switch modes, loosen the checks, or request a recording.
+4. Only then add the new feature and necessary reflow. Check individual controls and transitions against the source, including hidden states and gesture frames. Report reconstructed elements, assumptions and unresolved differences. Do not claim UIKit parity.
 
 ### Recheck the requested app after installation or a scenario change
 
