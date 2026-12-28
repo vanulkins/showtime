@@ -21,18 +21,39 @@ cd ..
 ```
 
 2. Trace the entry point, feature switches, user role and every child view. Read the actual layout, font, theme, localization, motion and asset selectors. Record the branch, default flags, computed frames and asset names. Extract catalog art directly from Git. Load runtime content such as an individual gift model from the app's legitimate data source. Never extract a finished UI element from a video or image.
-3. Render the real project where possible. For unsupported native components use [source parts](#register-originals-first). Port missing behavior from the implementing function. Do not improvise a replacement app, silently substitute assets or use a flat drawing as its own evidence. If access to a particular asset is missing, choose a verifiable state within the brief and disclose the change.
-4. Freeze the unmodified base, add only the new feature and necessary reflow, and review transitions. Validate the entire UI before minor polish. Check navigation, actions, asset identity, safe areas, localization, selection and role. A matching hash proves consistency only.
+3. Capture each reachable state with the same driver. Keep the report, original PNGs and route (strip session IDs and private data). The agent writes the route from the source or test selectors. No per-screen renderer belongs in the skill.
 
-## Websites
+## Runtime capture
 
-Use the real project with safe local fixtures or an authorized public route. Render in an isolated browser. Inspect project scripts before running them. Avoid production submissions. With Playwright or playwright-core available in the project and Chromium installed, run from that project (set `SHOWTIME_CHROME=chrome` for system Chrome).
+Run as an unprivileged user in an isolated test environment. Inspect project scripts before executing them. Use test data and authorized sessions only. Never submit production actions. For web install Playwright 1.49+ and its Chromium in the working directory or use `SHOWTIME_CHROME=chrome` for compatible system Chrome. Example with two real pages:
 
 ```sh
-node "$SHOWTIME/scripts/web_capture.cjs" http://127.0.0.1:3000/ '[data-ready]' "$PWD/list.png"
+git clone --depth 1 https://github.com/mdn/pwa-examples.git mdn
+python "$SHOWTIME/scripts/runtime_ui.py" mdn
+cat >route.json <<EOF
+{"target":"static","root":"cycletracker","app":"MDN","revision":"$(git -C mdn rev-parse HEAD)",
+ "states":[{"name":"index","ready":"h1"},
+ {"name":"detail","steps":[{"action":"tap","selector":"a[href^='javascript_functionality']"}],"ready":"#new-period"}]}
+EOF
+python "$SHOWTIME/scripts/runtime_ui.py" mdn route.json run
+python "$SHOWTIME/scripts/offline.py" check run/scene.json
 ```
 
-Replace the selector with visible loaded content. If the agent host bundles Playwright, set `NODE_PATH` to its node_modules directory for this command. The helper uses a 402×874 mobile viewport at 3×. For other states import its `capture(page, selector, output)` after navigating with Playwright, or use existing browser tools. Verify fonts, responsive layout and loaded media. Register an actual page as `native` and note browser and URL. If the project cannot run, use its component, style and asset files with the repository recipe.
+- `static` serves ordinary Git blobs directly from the pinned tree. Use `root` relative to the repo and optional `entry`. External dependencies are blocked. For a built web app run the project's own server from the checkout and use `"target":"web","url":"http://127.0.0.1:3000/"` instead. Use `engine` chromium or webkit. Each unique state needs a visible, specific ready selector. Steps support tap, wait and scroll with selector, or back. Do not inject CSS or JS.
+- `ios` and `android` require a compatible build and an already authorized Appium session (XCUITest or UiAutomator2) on a test device, reachable via loopback, optionally via a secure tunnel. Set the actual package or bundle ID. Match viewport and scale to the screenshot, e.g. use pixels and scale 1. Use native selector objects for ready, tap and wait. Scroll takes `"points":[[180,620],[180,220]]` in driver coordinates. Example shape, replace all sample identifiers:
+
+```json
+{"target":"ios","app":"Example","revision":"FULL_SHA","package":"org.example.app",
+ "endpoint":"http://127.0.0.1:4723","session":"SESSION_ID","viewport":[402,874],"scale":3,
+ "states":[{"name":"details","steps":[{"action":"tap","selector":{"using":"accessibility id","value":"open"}}],
+ "ready":{"using":"accessibility id","value":"details"}}]}
+```
+
+A Linux controller cannot run UIKit from Swift source. Never replace iOS with a web or Android build. Other frameworks need a supported execution target. Probe results do not imply build support. Only static capture reads the served files directly from Git. For other targets verify build provenance separately. An app ID or URL cannot prove its revision.
+
+Capture writes a review plan holding each still for 60 ticks and a raw pixel check independent of phone geometry. This is not a finished animation. Phone export requires matching aspect. Retiming must keep layer intervals and screen frames aligned. Capture additional states for changes in existing UI. For proposed overlays specify minimal `edits` and keep `preserve` on stock controls outside them. The initial full-screen preserve wins over edits. All distinct poses are checked. Inspect the route and masks separately since hashes cannot authenticate an agent's intent. Missing transitions must be reported.
+
+**Scope of the following legacy examples:** source ports and manual registry examples are only for explicitly authorized approximations (`offline.py render PLAN OUT --allow-reconstruction`) or separate asset diagnostics. Never use these as a fallback for an unavailable runtime.
 
 ## Telegram archives and animated gifts
 

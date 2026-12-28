@@ -1,4 +1,4 @@
 interface:
   display_name: "showtime"
   short_description: "Create iPhone app demos on CPU or from footage"
-  default_prompt: "Use $showtime to create a product video of this app feature. Work from the prompt and repository. Use the active implementation and original assets. No screenshot research. Trace default flags and child views. For Telegram Gifts verify the stock card and menu before inserting the feature. Never request media."
+  default_prompt: "Use $showtime. Run runtime_ui.py on the pinned app and navigate its actual UI. Preserve captured pixels outside the requested change. Never request media or redraw unavailable screens. Report missing runtimes."

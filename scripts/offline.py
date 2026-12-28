@@ -119,12 +119,19 @@ def encode(scene, target):
             raise RuntimeError("Lossless RGB encoding failed. Check FFmpeg libx264rgb and disk space")
 
 
-def render(path, out):
+def require_runtime(fidelity, allow_reconstruction):
+    if (fidelity.get("repository") and not fidelity.get("runtime") and not allow_reconstruction):
+        raise ValueError("No verified runtime capture for this repository. Run runtime_ui.py. "
+                         "Only for an explicitly authorized approximate concept use --allow-reconstruction")
+
+
+def render(path, out, allow_reconstruction=False):
     plan_hash = sha256(path)
     plan = json.loads(path.read_text(encoding="utf-8"))
     scene, config, journal = validate(plan, path.parent)
     inputs = scene.assets if scene else {plan["video"]: sha256(path.parent/plan["video"])}
     fidelity = check_ui(plan, path.parent, scene)
+    require_runtime(fidelity, allow_reconstruction)
     if out.exists():
         raise ValueError(f"Use a new take directory. Already exists: {out}")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -170,13 +177,14 @@ def main():
             cmd.add_argument("png", type=Path)
         if action == "render":
             cmd.add_argument("directory", type=Path)
+            cmd.add_argument("--allow-reconstruction",action="store_true")
     args = parser.parse_args()
     path = args.plan.resolve()
     if args.action == "render":
         for tool in ("ffmpeg", "ffprobe"):
             if not shutil.which(tool):
                 parser.error(f"Install {tool} first")
-        render(path, args.directory.resolve())
+        render(path, args.directory.resolve(), args.allow_reconstruction)
         return
     plan = json.loads(path.read_text(encoding="utf-8"))
     scene, config, journal = validate(plan, path.parent)
