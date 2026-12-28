@@ -3,7 +3,7 @@
 const { createRequire } = require('node:module')
 const { resolve } = require('node:path')
 
-async function capture(page, selector, output) {
+async function capture(page, selector, output, motion = false) {
   await page.locator(selector).first().waitFor({ state: 'visible' })
   await page.evaluate(async () => {
     await document.fonts.ready
@@ -12,7 +12,7 @@ async function capture(page, selector, output) {
       return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth
     }).map(img => img.decode()))
   })
-  await page.screenshot({path: output, type: 'png', fullPage: false, animations: 'disabled', scale: 'device'})
+  await page.screenshot({path: output, type: 'png', fullPage: false, animations: motion ? 'allow' : 'disabled', scale: 'device'})
 }
 module.exports = { capture }
 

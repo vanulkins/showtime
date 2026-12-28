@@ -54,11 +54,23 @@ async function run(input, directory) {
       })) throw Error('Ready element outside viewport')
       if (new URL(page.url()).origin !== origin) throw Error('App left the target origin')
       const file = join(directory,state.name+'.png')
-      await capture(page,state.ready,file)
+      if (state.motion) {
+        const {selector, frame} = state.motion
+        if (!Number.isSafeInteger(frame) || frame < 0) throw Error('Expected nonnegative animation frame')
+        await page.locator(selector).evaluate((element, frame) => {
+          const tracks = element.getAnimations({subtree:true})
+          if (!tracks.length) throw Error('No active project animation at selector')
+          for (const track of tracks) {
+            track.pause()
+            track.currentTime = frame * 1000 / 60
+          }
+        }, frame)
+      }
+      await capture(page,state.ready,file, Boolean(state.motion))
       await ready.waitFor({state:'visible'})
       if (broken.size || await page.evaluate(()=>[...document.fonts].some(f=>f.status==='error')))
         throw Error('Missing app resources: '+[...broken].slice(0,5).join(', '))
-      result.push({name:state.name, engine, version:browser.version(), path:new URL(page.url()).pathname})
+      result.push({name:state.name, motion:state.motion, engine, version:browser.version(), path:new URL(page.url()).pathname})
     }
     writeFileSync(join(directory,'observed.json'),JSON.stringify(result))
   } finally { await browser.close() }

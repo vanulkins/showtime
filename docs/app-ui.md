@@ -15,6 +15,31 @@ For a repository with multiple applications set `--root PATH` to the intended pr
 
 Use the actual app or its existing tests first. The remaining source-part recipes are for explicitly approximate work. Keep fixed UI separate from scenario data. Reuse an existing project only if the task calls for it.
 
+## Film a feature
+
+Use a private working copy. Review build scripts before running them. Use the same target, font resources, role, deterministic data, clock, theme and viewport on both runs. Build the base commit and exercise every existing screen first. Capture full windows, including persistent chrome. A project test must instantiate the shipping views. A test that draws its own version of the screen does not qualify.
+
+Implement the brief inside the active route on a local branch. Reuse its view types, layout, transitions, strings and asset loaders. Stub external effects at the data boundary with local deterministic responses. Never send real requests or transactions for a demo. Keep the diff small and review it for replaced UI. Commit locally, rebuild and capture the route again. Keep the patch private unless asked to publish it.
+
+```sh
+python "$SHOWTIME/scripts/runtime_ui.py" app original-route.json before
+# Implement and locally commit the feature, rebuild, update revision and steps.
+python "$SHOWTIME/scripts/runtime_ui.py" app feature-route.json after
+python "$SHOWTIME/scripts/feature_scene.py" app before after story.json production --render take
+```
+
+For snapshot tests supply the reviewed renderer as described below on both captures. For local servers restart from the matching build and verify build identity independently. Remote metadata alone cannot verify which UI a server or test rendered.
+
+Write story.json with a states array in feature capture order. Each item takes the captured name and duration in 60 Hz frames. Optional base maps to a different original name. Every original must appear. By default matched states must be pixel identical. Specify only the requested change and reflow in change rectangles [left, top, width, height] in viewport points. Use new=true solely for genuinely new states with no base. Events use state-relative frames. Keep the first lead and last tail for tap rings. For example, a single matching state might use:
+
+```json
+{"states":[{"name":"entry","frames":90,"change":[[300,80,70,42]],"events":[{"id":"activate","frame":50,"x":335,"y":101}]}]}
+```
+
+Production uses whole captured images without compositing changes over them. The rectangles only scope comparisons against the earlier build. Keep production/feature.json and both runs. Review actual navigation, assets and controls. A comparison cannot establish that the right branch was rendered.
+
+For web motion use the project's own seekable CSS or Web Animations tracks. Give each sampled route state a unique name, ready selector and e.g. `"motion":{"selector":"#target","frame":6}`. The driver pauses the selected subtree and seeks each track to frame/60 seconds. Use a paused test clock or paused animation with fill on both ends so the tracks survive capture. Sample each successive tick as a state of one frame and hold only settled states longer. This does not seek JS timers, video or canvas. Use the project's own deterministic test clock for those. Still images alone give cuts, never a native transition.
+
 ## Device-free rendering
 
 Probe a Git checkout with `python "$SHOWTIME/scripts/runtime_ui.py" CHECKOUT`. Record the SHA. Check the project's actual build targets and test sources. Filename hits alone cannot establish that a state runs on Linux. For each requested state, follow the shipping route, including flags and viewer roles. Only use the matching target. Run reviewed code as an unprivileged user in an isolated environment with test data, no production secrets and no production actions. The tool does not sandbox project commands.
@@ -76,7 +101,7 @@ The runner extracts ordinary Git files into a temporary directory, runs the expl
 
 The generated scene holds each state for 60 ticks for review. It does not record transitions. Keep the plan and original frames, adjust layer timing and screen boundaries together, and add feature layers only in minimal `edits` areas. Replace full-screen `preserve` with unchanged controls first. All distinct poses outside edits are compared to the local frames. Raw checks work independently of device geometry. Phone export requires matching aspect. Report any one-pixel browser edge correction in runtime.json.
 
-For exact requests keep `ui.require_app_frames=true`. This checks the evidence and pixels, not whether the agent chose the correct runtime, state or test. No generic Linux interpreter executes arbitrary UIKit code. If the project has no compatible renderer, state the gap. Do not substitute a different build, ask for user media or claim parity. The following source recipes support approximate work and asset inspection only. Do not patch source_art.render, replace ART_KINDS, or register hand-drawn screens as originals. Run the stock CLI in a separate process. Earlier project checkouts can contain outdated checks.
+For existing product repositories default to `ui.require_app_frames=true`. This checks the evidence and pixels, not whether the agent chose the correct runtime, state or test. No generic Linux interpreter executes arbitrary UIKit code. If the project has no compatible renderer, state the gap. Do not substitute a different build, ask for user media or claim parity. The following source recipes support approximate work and asset inspection only. Do not patch source_art.render, replace ART_KINDS, or register hand-drawn screens as originals. Run the stock CLI in a separate process. Earlier project checkouts can contain outdated checks.
 
 ## Register originals first
 

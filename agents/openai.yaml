@@ -1,4 +1,4 @@
 interface:
   display_name: "showtime"
   short_description: "Create iPhone app demos on CPU or from footage"
-  default_prompt: "Use $showtime. Start from the requested project and scenario. Find its actual screens, routes, data and assets at the selected revision. Prefer running the project locally. Preserve existing UI. Never import another demo or treat an added feature as a redesign."
+  default_prompt: "Use $showtime. Start from the requested project and scenario. Find its actual screens, routes, data and assets at the selected revision. Implement the change in an isolated checkout. Film both builds with the project renderer and feature_scene.py. Never redraw existing UI. Never import another demo or treat an added feature as a redesign."

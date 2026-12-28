@@ -1,18 +1,21 @@
 ---
 name: showtime
-description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. For a repository, prefer its actual headless renderer or project tests. Separate source approximations from app frames. Use the active implementation and original assets from the pinned revision without requesting media.
+description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. For a repository, implement the feature inside a private checkout and film the running project or its actual render tests. Use the active implementation and original assets from the pinned revision without requesting media.
 ---
 
 # showtime
 
 ## Existing product? Build from this project
 
+**Default for a repository, even when the prompt says only “concept”**. The concept is the requested change. Existing screens come from executing the shipping UI. Start with a working render of the real route. Build the change inside that target. Use [the two runs](docs/app-ui.md#film-a-feature) and `scripts/feature_scene.py` to generate the production timeline. Do not start a parallel UI renderer or use an earlier demo as a template.
+
 1. Start a fresh run for this request. A feature in an existing product uses `ui.mode=existing`. Reuse another run only when the user explicitly asks to continue it. Installation samples are for smoke tests only. Never copy their content, scripts, screens or cast into a new project.
 2. Read [Existing app UI](docs/app-ui.md). Fetch the requested commit or current default branch. Run `python scripts/project_scan.py CHECKOUT TERMS...` using the requested states and repository terminology. Follow the actual route from its entry point through feature flags, role, locale, theme and screen size. Inspect the active UI implementation, assets, fonts, strings and transitions. Paths are leads, never proof.
 3. Build the unchanged states first. Use the actual project renderer, headless web build, component host or render tests. For compatible Swift use [source execution](docs/app-ui.md#swift-on-cpu). Follow code and resolved resources from the same platform. Never search old screenshots, mockups or promotion videos for existing UI. Never require user media, a simulator, remote service or phone.
 4. Choose content from the brief and current project. Follow its loaders, asset catalogs and authorized public data sources. When values are unspecified, select coherent fresh data appropriate to this scenario. Do not copy previous subjects, identifiers, language, collections, prices or outcomes. Keep selections consistent across the current sequence. Preserve explicitly requested data. Keep test content separate from UI structure.
-5. Animate only the requested change and necessary reflow. Use the same base states in the production scene. Never switch to a redesign to compensate for a missing component. For exact requests set `ui.require_app_frames=true`. If a renderer cannot run a state, report the specific gap and continue independent work. Label any permitted approximation. A geometry calculation cannot prove pixel fidelity.
-6. Review actual production states with the installed `scripts/offline.py check` and `frame`. Report the revision, states, origin, substitutions and unresolved differences. Keep the plan and source evidence with editable projects. Timing and visual fidelity are separate findings.
+5. Capture both commits using the same renderer and deterministic inputs. Keep `ui.require_app_frames=true`. Inspect the baseline and the feature diff. Film real intermediate states for motion. Use the resulting scene for both checks and export. Never substitute a second drawing script after verifying a component or geometry probe.
+6. If blocked, try the project's own component host, render tests and an isolated harness calling the shipping components. Report the first unavailable dependency, affected states and what actually ran. Continue independent source work. Only use a portable imitation or manually composed reconstruction when the user explicitly requests approximation. Never decide this from the word “concept” or the host OS.
+7. Review production states with the installed `scripts/offline.py check` and `frame`. Report both revisions, states, origin, substitutions and unresolved differences. Keep the plan and source evidence with editable projects. Timing and visual fidelity are separate findings.
 
 ## Choose the source before planning
 
