@@ -64,26 +64,24 @@ class FidelityTests(unittest.TestCase):
         git("init", "-q")
         git("remote", "add", "origin", "git@example.org:test/repo.git")
         code = repo / "Profile.swift"
-        code.write_text("let barHeight = 15\nlet avatarSize = 31")
-        git("add", "Profile.swift")
+        code.write_text('let barHeight = 15\nlet avatar = image("avatar.png")')
+        avatar = Image.new("RGBA", (31, 31))
+        ImageDraw.Draw(avatar).ellipse((0, 0, 30, 30), fill="blue")
+        avatar.save(repo / "avatar.png")
+        git("add", "Profile.swift", "avatar.png")
         git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
         code.write_text("let invented = true")  # Must inspect the pinned tree
+        (repo / "avatar.png").unlink()
         self.ui.update(repository="https://example.org/test/repo", revision=git("rev-parse", "HEAD"))
         self.profile.update(origin="repository")
         del self.profile["sources"]
-        parts = []
-        for label, match, at, size, color in [
-                ("bar", "let barHeight = 15", [0, 0], (80, 15), "navy"),
-                ("avatar", "let avatarSize = 31", [25, 30], (31, 31), "blue")]:
-            file = repo.parent / (label + ".png")
-            im = Image.new("RGBA", size)
-            if label == "bar":
-                im.paste(color, (0, 0, *size))
-            else:
-                ImageDraw.Draw(im).ellipse((0, 0, 30, 30), fill=color)
-            im.save(file)
-            parts.append(dict(source="Profile.swift", match=match, use=label, at=at, file=file.name))
-        screen = dict(name="profile", origin="repository", parts=parts, background="white", size=[80, 174])
+        parts = [
+            dict(kind="panel", source="Profile.swift", match="let barHeight = 15", use="bar",
+                 at=[0, 0], size=[80, 15], fill="navy"),
+            dict(kind="asset", source="Profile.swift", match='image("avatar.png")', use="profile avatar",
+                 at=[25, 30], size=[31, 31], asset="avatar.png")
+        ]
+        screen = dict(name="profile", origin="repository", parts=parts, background="white", size=[80, 174], scale=1)
         return dict(checkout="checkout", revision=self.ui["revision"], repository=self.ui["repository"],
                     app="Test", screens=[screen])
 
@@ -113,10 +111,11 @@ class FidelityTests(unittest.TestCase):
         del screen["file"]
         part = screen["parts"][0]
         part["file"] = "base.png"
-        self.assertIn("individual in-bounds", self.intake(spec).stderr)
-        part.update(file="avatar.png", at=[25, 30])
+        self.assertIn("Loose component PNGs", self.intake(spec).stderr)
+        del part["file"]
+        part.update(fill="white")
         self.assertIn("two visible components", self.intake(spec).stderr)
-        part.update(file="bar.png", match="let invented = true")
+        part.update(fill="navy", match="let invented = true")
         self.assertIn("excerpt absent", self.intake(spec).stderr)
         spec.update(repository="https://example.org/other")
         self.assertIn("origin does not match", self.intake(spec).stderr)
@@ -125,12 +124,28 @@ class FidelityTests(unittest.TestCase):
     def test_mixed_capture_and_component_states(self):
         spec = self.repository()
         spec["screens"].append(dict(name="detail", origin="official", file="base.png"))
+        self.assertIn("promotional stills", self.intake(spec).stderr)
+        spec["screens"][1]["origin"] = "native"
         result = self.intake(spec)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.ui["screens"].append(dict(self.profile, name="detail", frame=43, origin="official",
+        self.ui["screens"].append(dict(self.profile, name="detail", frame=43, origin="native",
                                        reference="ui-sources/detail.png",
                                        sources=[dict(file="Profile.swift", symbol="ProfileHeader")]))
         self.assertEqual(self.check()["reconstructed"], ["profile"])
+
+    def test_rejects_replaced_ui_assets(self):
+        spec = self.repository()
+        bar, icon = spec["screens"][0]["parts"]
+        icon["size"] = [34, 34]
+        self.assertIn("Raster too small", self.intake(spec).stderr)
+        icon.update(size=[31, 31], asset="twemoji.png")
+        self.assertIn("actual use site", self.intake(spec).stderr)
+        icon.update(asset="avatar.png")
+        bar["size"] = [80, 14]
+        self.assertIn("source literal", self.intake(spec).stderr)
+        bar["size"] = [80, 15]
+        icon.update(file="avatar.png")
+        self.assertIn("Loose component PNGs", self.intake(spec).stderr)
 
     def test_feature_outside_protected_region_is_allowed(self):
         report = self.check()

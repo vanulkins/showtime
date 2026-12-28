@@ -16,7 +16,7 @@ def write_json(path, value):
 
 def build(destination):
     destination.mkdir(parents=True, exist_ok=False)
-    sources = ["README.md", "SKILL.md", "requirements.txt", "agents/openai.yaml",
+    sources = ["README.md", "SKILL.md", "requirements.txt", "requirements-ui.txt", "agents/openai.yaml",
                "docs/install.md", "docs/preparation.md", "docs/showtime-execution.md", "docs/review-workflow.md",
                "docs/visual-acceptance.md", "profiles/telegram-product.json",
                "scripts/simulator/typing-driver.m", "scripts/web_capture.cjs"]

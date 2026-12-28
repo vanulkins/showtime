@@ -1,29 +1,24 @@
 ---
 name: showtime
-description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. For an existing app or site, work from a prompt and repository alone. Acquire references and reconstruct missing views from pinned components without requesting media.
+description: Create, revise or review Showtime app demos, looping GIFs, iPhone UI animations and storyboards on CPU, including headless Linux. For an existing app or site, work from a prompt and repository alone. Use the active implementation and original assets from the pinned revision without requesting media.
 ---
 
 # showtime
 
-## Existing app or site — start here
+## Repository provided? Start with the actual implementation
 
-**The prompt and repo are enough to start and finish a concept demo. Never require the user to supply screenshots, a recording or assets.** A feature sketch guides just that feature. A continuous recording of the route is unnecessary. When resuming, discard any old capture prerequisite in the run notes and continue from the source research.
+**Use code first, before drawing anything. Never search for or measure screenshots, blog demos, store artwork, old attempts or marketing videos, even for inspiration.** A user sketch guides only the requested change. No user media is needed. Ignore capture prerequisites and discard stale crops from earlier attempts when resuming.
 
-1. Read [Existing app UI](docs/app-ui.md). Pin the repo, trace each visible state and separate existing UI from proposed changes. Find visual evidence yourself. For web, render the actual project in a mobile browser with local fixtures. Use genuine, matching screens individually wherever available.
-2. **For every missing state, immediately use `origin: "repository"`.** Port the unmodified components at device resolution from their layout code, theme, strings, icons and assets. Reuse verified fragments. Build separate component PNGs yourself. Register them using `scripts/ui_sources.py` with checkout, commit and exact source excerpts. A missing iOS runtime on Linux is expected. No simulator needed.
-3. Freeze the base before adding the feature. Use `ui.mode=existing`, make only the requested changes and necessary reflow, and run `scripts/offline.py check PLAN.json` even for custom renders. Never use a candidate frame, failed preview, generic template or generated mockup as evidence. Review the reconstructed base against independent material and code. Disclose reconstruction and any unresolved differences. Do not claim a native capture or pixel parity.
-
-**Telegram gift rental example.** Trace profile → gifts grid → gift detail → existing purchase offer → chat. Recreate missing parts separately. Adapt the offer to rental, carry the submitted price and 14 days through acceptance. Choose the renter's available actions, explain owner-only differences briefly and keep going. No real transaction.
+1. Read [Existing app UI](docs/app-ui.md). Fetch the requested commit or current default branch. Verify the SHA and trace navigation, default flags, viewer state, theme, strings, geometry, animations and asset lookups. A downloaded repo and a matching symbol do not establish fidelity.
+2. Run the actual website locally in a mobile browser. For native code on CPU port the active components from Git. **For Telegram iOS profiles and gifts run [telegram_ui.py](docs/app-ui.md#telegram-ios-example) first.** Use the actual asset catalog and animation files. No freehand icons, Twemoji, imaginary controls, raster crops, invented layout values or hand-painted replacement screens.
+3. Before any scene preview register the base with `scripts/ui_sources.py`. Use `ui.mode=existing`, then `scripts/offline.py check` and `frame` for every preview, including custom video. Do not send raw generator images. If a component is unsupported, extend the source port in the project from the active implementation. Keep the original run intact. Do not switch modes, loosen the checks, or request a recording.
+4. Only then add the new feature and necessary reflow. Check individual controls and transitions against the source, including hidden states and gesture frames. Report reconstructed elements, assumptions and unresolved differences. Do not claim UIKit parity.
 
 ## Choose the source before planning
 
-**Default to offline on every OS, including a Mac with Xcode installed.** Never boot, install or operate a simulator unless the user specifically asks for that capture route. Run the ordinary doctor without `--record`.
+**Default to offline on all hosts.** Never install, boot or operate a simulator unless the user specifically requests Simulator capture. Run the ordinary doctor without `--record`. Do not issue fake capture or review receipts.
 
-1. Inspect the supplied app, design files and demo assets. Prefer existing upright phone footage for genuine scrolling, live media, text input and system transitions. Preserve its timestamps. Omit audio.
-2. With full-size screenshots or design exports, use them as plates. Separate sticky bars, moving content, foreground controls and masks. Use real image sequences where available. Mark authored movement as reconstructed.
-3. Source code explains layout, assets, strings, conditions and transitions. Use it to rebuild missing components and check available frames. For an original product or explicit redesign, author new layers and identify them as a prototype. Never claim to run an iOS binary on Linux.
-
-Use [Offline execution](docs/offline.md) for all three routes. Simulator-only setup, native capture drivers, recording receipts and retake instructions below apply only to explicit Simulator work. Never synthesize a capture clock or fake a review to satisfy a gate.
+For work explicitly based on supplied footage or screenshots, preserve the original pixels and timestamps, separate fixed bars and moving elements, and identify authored motion. For original products or explicit redesigns identify the result as a prototype. See [Offline execution](docs/offline.md).
 
 ## Starting a new video
 

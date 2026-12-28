@@ -161,6 +161,8 @@ def check_ui(plan, folder, scene):
             raise ValueError(f"{name}: use its independently registered reference")
         if "sources" in item and "repository" not in ui:
             raise ValueError(f"{name}: include the repository and revision for code references")
+        if origin == "official" and "repository" in ui:
+            raise ValueError(f"{name}: replace promotional stills with the pinned implementation")
         if origin == "repository":
             evidence = repo_ui.verify(folder / INDEX, name, entry, ui.get("revision"))
             report["inputs"][f"{INDEX}/{evidence.name}"] = entry["source_sha256"]

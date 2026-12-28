@@ -40,6 +40,8 @@ def register(folder, app, screens, repository=None, revision=None, checkout=None
             if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", name) or name in entries:
                 raise ValueError("Give each screen a unique id using letters, digits, - or _")
             source = screen.get("origin")
+            if repository and source == "official":
+                raise ValueError(f"{name}: repository projects cannot use promotional stills. Render from pinned code")
             if source not in ORIGINS:
                 raise ValueError(f"{name}: use repository, native, official or user")
             dest = stage / (name + ".png")
@@ -109,15 +111,17 @@ def main():
     if "checkout" in spec:
         spec["checkout"] = str(args.intake.parent / spec["checkout"])
     for item in spec["screens"]:
-        components = item.get("parts", []) if item.get("origin") == "repository" else [item]
-        for component in components:
-            if "file" in component:
-                component["file"] = str(args.intake.parent / component["file"])
+        if "file" in item:
+            item["file"] = str(args.intake.parent / item["file"])
+        for part in item.get("parts", []):
+            for gift in part.get("gifts", []):
+                for key in ("model", "pattern"):
+                    gift[key] = str(args.intake.parent / gift[key])
     print(json.dumps(register(args.run, **spec), indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, KeyError, TypeError, ValueError, ImportError, subprocess.SubprocessError) as error:
         sys.exit(f"showtime UI sources: {error}")

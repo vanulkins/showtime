@@ -10,7 +10,7 @@ The author checks motion previews under [Preparation](preparation.md); still-fra
 
 ## Existing app comparison
 
-For a repository baseline first check each component against the actual code and available independent fragments. Compare dimensions, text, state conditions and artwork. Record inferred details and correct discrepancies before animation. A match against an authored baseline establishes continuity only.
+For a repository baseline first check each component against the active route, computed layout and actual catalog at the pinned revision. Compare dimensions, text, state conditions and artwork. Record inferred details and correct discrepancies before animation. A match against an authored baseline establishes continuity only.
 
 After the blind story review, compare each screen with its [original UI evidence](app-ui.md) side by side. Check profile and scroll states, icons, fonts, colors, navigation, actual artwork and controls. Include intermediate frames and result states. Look for invented elements, repeated or mislabeled assets, clipping, horizontal corruption and broken blending. Record the reference, timestamp and intentional differences. Reject any unexplained change. A convincing story and a passing codec report do not prove app fidelity.
 
