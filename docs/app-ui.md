@@ -36,17 +36,23 @@ Replace the selector with visible loaded content. If the agent host bundles Play
 
 ## Telegram iOS example
 
-For a modern iPhone contact with circular actions and captions below, use **Profile v2**. At `4334a025`, `SharedAccountContext.profileScreenRoute` → `ProfileV2Routing.opensProfileV2` requires the debug flag for an ordinary user and no server killswitch. Disclose that assumption. The ordinary default at this commit is `PeerInfoScreenImpl`. Trace the route again at the actual revision. Keep both implementations separate. A newer file alone cannot prove which UI ships.
+Resolve the opening route first. Use **Profile v2** only for an explicitly enabled variant or a brief that specifies its circular actions with captions below. At `4334a025`, `SharedAccountContext.profileScreenRoute` → `ProfileV2Routing.opensProfileV2` requires the debug flag for an ordinary user and no server killswitch. Disclose that assumption. The ordinary default at this commit is `PeerInfoScreenImpl`. Trace the route again at the actual revision. Keep both implementations separate. A newer file alone cannot prove which UI ships.
 
-Build the **full screen** from the project directory after fetching `rev` above. Use a project venv. The sample assumes a saved contact opened outside a chat, voice and video enabled, notifications on, no visible phone, stories, gift collections or custom color. It uses fictional data, English strings and the day theme. Choose permitted public collectibles. The media command downloads models, patterns and color values only. Retry it to reuse completed downloads.
+To test the explicit v2 variant, build three **review frames** from the project directory after fetching `rev` above. Use a project venv. The sample assumes a saved contact opened outside a chat, voice and video enabled, notifications on, no visible phone, stories, gift collections or custom color. It uses fictional data, English strings and the day theme. Choose permitted public collectibles. The media command downloads models, patterns and color values only. Retry it to reuse completed downloads.
 
 ```sh
 python -m pip install -r "$SHOWTIME/requirements.txt" -r "$SHOWTIME/requirements-ui.txt"
-python "$SHOWTIME/scripts/telegram_media.py" inputs/media PlushPepe-1 DurovsCap-324 PreciousPeach-1 HeartLocket-1 SwissWatch-1 PlushPepe-12
-python "$SHOWTIME/scripts/telegram_profile.py" inputs/app inputs/media/gifts.json baseline --revision "$rev"
+python "$SHOWTIME/scripts/telegram_media.py" inputs/media DurovsCap-324 SwissWatch-728 PreciousPeach-1 PlushPepe-1 HeartLocket-1 PlushPepe-12
+python "$SHOWTIME/scripts/telegram_profile.py" inputs/app inputs/media/gifts.json baseline --revision "$rev" --profile-style v2 --gift 2
 python "$SHOWTIME/scripts/offline.py" check baseline/scene.json
 python "$SHOWTIME/scripts/offline.py" frame baseline/scene.json 0 baseline/checked.png
 ```
+
+Inspect frames 0, 60 and 120 with `offline.py frame`. For an exchange example repeat the profile command with a fresh output directory and `--exchange`, then check and extract frame 120. Keep this three-still test out of the finished video. Reuse the registered components and animate the intervening states. For another opening profile, pass its screen with a telegram-grid part to `telegram_gift.states(repo, screen, zero_based_index)`. Adapt the sample contact name, avatar, locale and permissions in the port together.
+
+Trace `GiftViewScreen.openMore` → reference source → `ContextSourceContainer` → `ContextControllerExtractedPresentationNode` → `ContextControllerActionsStackNode`. At 4334a025 actions have leading icons, title x=60 and a glass panel. The older ContextActionNode places icons on the other side. The example assumes a foreign peer allowing offers, no listing, theme, message or fiat value. Check each condition. Keep the owner avatar, shaded left column, primary-colored attributes and adjacent rarity pills from TableComponent. Keep model art, number and attributes from the same public record. Use a fresh media directory for older caches without details.
+
+Never infer UI correctness from encoded frame counts, touch counts or a loop. Check the original rows before and after each insert, and inspect transition interiors for double text. If a sheet or menu is missing from the source-backed review, port it first. Report what you compared and any differences.
 
 Inspect `checked.png` against the source before animating. `profile-layout.json` records frames in points, source blobs and assumptions. At 402 × 874 pt with three single-line rows the original Swift function at this commit gives a 120 pt avatar at (141, 76), five 54 pt circles at y=278 and a card at (16, 377). The selected Gifts pill and three miniatures follow the same list as the grid. A successful check only verifies preservation of the port.
 

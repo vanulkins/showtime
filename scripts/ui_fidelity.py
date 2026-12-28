@@ -1,5 +1,6 @@
 """Compare authored screens with local app references before device composition."""
 from io import BytesIO
+import json
 import math
 import re
 import subprocess
@@ -104,6 +105,17 @@ def regions(reference, actual, viewport, boxes, name, edits):
     return results, round(coverage, 4)
 
 
+def verify_stock_actions(original, actual, name):
+    """Existing icons and titles stay in place even if an edit mask covers the menu."""
+    diff = ImageChops.difference(original, actual)
+    step = max(8, original.width//10)
+    for x in range(0, original.width, step):
+        for y in range(0, original.height, step):
+            box = (x, y, min(original.width, x+step), min(original.height, y+step))
+            if max(ImageStat.Stat(diff.crop(box)).mean) > 8:
+                raise ValueError(f"{name}: stock Telegram menu changed. Keep existing labels and leading icons")
+
+
 def check_ui(plan, folder, scene):
     """Enforce an explicit source choice on production plans, including prerendered screens."""
     ui = plan.get("ui")
@@ -163,10 +175,13 @@ def check_ui(plan, folder, scene):
             raise ValueError(f"{name}: include the repository and revision for code references")
         if origin == "official" and "repository" in ui:
             raise ValueError(f"{name}: replace promotional stills with the pinned implementation")
+        locked = []
         if origin == "repository":
             evidence = repo_ui.verify(folder / INDEX, name, entry, ui.get("revision"))
             report["inputs"][f"{INDEX}/{evidence.name}"] = entry["source_sha256"]
             report.setdefault("reconstructed", []).append(name)
+            locked = [part["stockActions"] for part in json.loads(evidence.read_text())["parts"]
+                      if part["kind"] == "telegram-gift-menu"]
         if "repository" in ui and (origin != "repository" or "sources" in item):
             sources = item.get("sources")
             if not isinstance(sources, list) or not sources:
@@ -188,6 +203,11 @@ def check_ui(plan, folder, scene):
             actual = read_frame(plan, folder, scene, sample)
             measured, coverage = regions(reference, actual, plan["viewport"], item.get("preserve"),
                                          f"{name} frame {sample}", item.get("edits", []))
+            for box in locked:
+                area = rectangle(box, plan["viewport"], reference.size, name)
+                roi = reference.crop(area)
+                other = actual.resize(reference.size, Image.Resampling.LANCZOS).crop(area)
+                verify_stock_actions(roi, other, name)
             report["screens"].append(dict(name=name, frame=sample, origin=origin, regions=measured,
                                           compared_fraction=coverage))
     missing = set(registry["screens"]) - checks

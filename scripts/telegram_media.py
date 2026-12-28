@@ -1,5 +1,6 @@
 """Fetch only a public Telegram collectible's vector model, pattern and color data."""
 import argparse
+import hashlib
 from html import unescape
 import json
 from pathlib import Path
@@ -25,6 +26,33 @@ def get(url):
     if len(data) > 8 * 1024 * 1024:
         raise ValueError("Unexpected gift data size")
     return data
+
+
+def identity(gift):
+    fields = ("url", "number", "inner", "outer", "patternColor", "model_sha256", "pattern_sha256", "details")
+    payload = json.dumps({k: gift[k] for k in fields}, sort_keys=True).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def details(data, key):
+    """Only public visual properties. Do not retain the owner or raw HTML."""
+    title = re.search(r'property="og:title" content="([^"]+)"', data)
+    if not title or "<th>Model" not in data:
+        return None
+    title = unescape(title[1])
+    if re.sub(r"[^a-z0-9]", "", title.lower()) != key.lower().replace("-", ""):
+        return None
+    result = {"title": title}
+    for field in ("Model", "Backdrop", "Symbol"):
+        row = re.search(r"<th>" + field + r"</th><td>([^<]+) <mark>([0-9.]+%)</mark>", data)
+        if not row:
+            return None
+        result[field] = [unescape(row[1]).strip(), row[2]]
+    count = re.search(r"<th>Quantity</th><td>([0-9\s]+)/([0-9\s]+) issued", unescape(data))
+    if not count:
+        return None
+    result["quantity"] = [int("".join(v.split())) for v in count.groups()]
+    return result
 
 
 def collect(key, out):
@@ -73,6 +101,10 @@ def collect(key, out):
                 target.write(content)
         gift[attr] = path.name
         gift[attr+"_sha256"] = sha256(path)
+    info = details(data, key)
+    if info:
+        gift["details"] = info
+        gift["identity"] = identity(gift)
     save_json(record, gift)
     return gift
 

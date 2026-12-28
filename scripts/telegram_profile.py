@@ -224,7 +224,13 @@ def main():
     parser.add_argument("media", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--revision")
+    parser.add_argument("--profile-style", choices=["v2"], required=True,
+                        help="Explicit experimental fixture. Inspect ProfileV2Routing for the actual route.")
+    parser.add_argument("--exchange", action="store_true", help="Preview the proposed extra menu action")
+    parser.add_argument("--gift", type=int, choices=range(1,7), help="Also register a visible gift and its stock menu, 1-based")
     args = parser.parse_args()
+    if args.exchange and not args.gift:
+        parser.error("--exchange needs --gift")
     rev = args.revision
     if not rev:
         # Never silently reuse an old worktree. Fetch the tip without switching the user's branch.
@@ -249,8 +255,12 @@ def main():
     screen = dict(name="profile", origin="repository", parts=parts, size=[WIDTH*3, HEIGHT*3],
                   scale=3, background=m["background"])
     identity = dict(app="Telegram iOS", revision=repo.revision, repository=REPO)
-    register(args.out, **identity, screens=[screen], checkout=args.checkout)
-    save_json(args.out/"intake.json", dict(**identity, screens=[screen], checkout=str(args.checkout.resolve())))
+    screens = [screen]
+    if args.gift:
+        from telegram_gift import states
+        screens.extend(states(repo, screen, args.gift-1))
+    register(args.out, **identity, screens=screens, checkout=args.checkout)
+    save_json(args.out/"intake.json", dict(**identity, screens=screens, checkout=str(args.checkout.resolve())))
     save_json(args.out/"profile-layout.json", dict(**identity, metrics=m, route=ROUTING,
               variant="Profile v2 explicitly enabled, day theme, fictional contact outside chat, no phone, stories or collections, voice and video enabled",
               approximations=["Inter", "glass", "material shadows", "status bar", "navigation", "tab lens", "gift pattern and gradient"],
@@ -259,9 +269,27 @@ def main():
     ui = dict(**identity, mode="existing", screens=[dict(name="profile", frame=0, origin="repository",
               reference=reference, preserve=[[16, 270, 370, 90], [16, 604, 370, 208]],
               changes="Unmodified Profile v2 baseline with sample content")])
-    save_json(args.out/"scene.json", dict(version=1, viewport=[WIDTH, HEIGHT], frames=60, scale=3,
-              layout="full", palette="sage", device="iphone-17-pro-silver", events=[], ui=ui,
-              layers=[dict(image=reference, keys=[[0, 0, 0, WIDTH, HEIGHT, 1, 0]])]))
+    layers = [dict(image=reference, keys=[[0,0,0,WIDTH,HEIGHT,1,0]])]
+    for i, state in enumerate(screens[1:], 1):
+        ref = "ui-sources/"+state["name"]+".png"
+        ui["screens"].append(dict(name=state["name"], frame=i*60, origin="repository", reference=ref,
+                              preserve=[[18,320,365,160],[16,554,370,198]], changes="Stock UI review"))
+        layers.append(dict(image=ref, start=i*60, keys=[[0,0,0,WIDTH,HEIGHT,1,0]]))
+    if args.exchange:
+        from telegram_gift import menu, menu_layout
+        x, y = [v/3 for v in screens[-1]["parts"][-1]["at"]]
+        base = menu(repo,3)
+        feature = menu(repo,3,"Offer a Trade")
+        feature.save(args.out/"trade.png")
+        m = menu_layout(repo)
+        start = base.height/3-m["radius"]
+        # The fourth row only extends the lower rounded edge of the original menu.
+        layers.append(dict(image="trade.png",start=120,keys=[[0,x,y,feature.width/3,feature.height/3,1,0]]))
+        ui["screens"][-1].update(changes="Append the proposed trade row, preserving all three existing actions",
+             preserve=[[x+8,y+8,m["width"]-16,base.height/3-16],[16,580,370,172]],
+             edits=[[x,y+start,m["width"],feature.height/3-start]])
+    save_json(args.out/"scene.json", dict(version=1, viewport=[WIDTH,HEIGHT], frames=len(screens)*60, scale=3,
+              layout="full", palette="sage", device="iphone-17-pro-silver", events=[], ui=ui,layers=layers))
     print(args.out/"scene.json")
 
 

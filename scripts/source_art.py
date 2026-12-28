@@ -95,6 +95,9 @@ def render(repo, part, scale):
             raise ValueError(f"{path}: bind the asset name at its actual use site")
         return decode(blob(repo, path), Path(path).suffix.lower(), part["size"],
                       part.get("frame", 0), part.get("tint"))
+    if kind in ("telegram-gift-sheet", "telegram-gift-menu"):
+        from telegram_gift import render as gift_render
+        return gift_render(repo, part, scale)
     if kind == "telegram-v2-header":
         from telegram_profile import header
         return header(repo, part, scale)

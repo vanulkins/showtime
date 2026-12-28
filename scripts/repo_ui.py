@@ -77,6 +77,14 @@ def compose(checkout, screen, dest, folder):
     if not any(p.get("kind") in ART_KINDS for p in parts):
         raise ValueError(f"{name}: render original assets from Git. Loose component PNGs cannot establish app UI")
     for part in parts:
+        if part.get("kind") == "telegram-gift-menu":
+            if not records or records[-1]["kind"] != "telegram-gift-sheet":
+                raise ValueError("Open the gift before the context menu")
+        if part.get("kind") == "telegram-gift-sheet":
+            grid = next((p for p in parts[:len(records)] if p["kind"] == "telegram-grid"), None)
+            if not grid or part["gifts"][0] not in grid["gifts"]:
+                raise ValueError("The sheet must use the exact grid collectible")
+            canvas = Image.blend(canvas, Image.new("RGB", canvas.size), .35)
         record = checkout.evidence(part)
         x, y = part["at"]
         layer = source_art.render(checkout, part, scale)
@@ -93,6 +101,12 @@ def compose(checkout, screen, dest, folder):
         r, g, b = diff.split()
         visible = ImageChops.lighter(r, ImageChops.lighter(g, b)).point(lambda v: 255 if v > 4 else 0)
         owner.paste(len(records) + 1, rect, visible)
+        if part["kind"] == "telegram-gift-menu":
+            from telegram_gift import menu_layout
+            menu = menu_layout(checkout)
+            record["stockActions"] = [x/scale+12, y/scale+menu["padding"], menu["width"]-24, 3*menu["row"]]
+        if part["kind"] == "telegram-gift-sheet":
+            record["collectible"] = part["gifts"][0]["identity"]
         records.append(dict(record, kind=part["kind"], at=[x, y], size=list(layer.size),
                             sha256=digest(layer.tobytes()).hexdigest()))
     contributors = owner.getcolors(len(records) + 1)
