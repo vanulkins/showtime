@@ -4,21 +4,32 @@ Use this workflow for a new feature in a real app, including a prompt that gives
 
 ## Before drawing
 
-1. List each distinct state, including the screen before the first tap, the destination of every navigation, sheets, keyboard, confirmation and final result. Camera zooms change framing only. Mark what already exists and exactly what the request adds or moves. Keep the same app version, platform, language, account role, appearance, scale and device throughout.
-2. Open the supplied repository. Pin its revision. Follow the actual route from screen to child components, theme, strings, icon catalogs and animation files. Read layout calculations and state conditions. A README, a directory listing, one imported asset or the iPhone frame alone proves nothing about the UI. On a small server download just the relevant files. If GitHub CLI is unavailable, inspect the same pinned files with Git, the GitHub API or a local checkout. For example, with GitHub CLI, substitute the actual repository, branch and path and store results outside the skill.
+**Never ask for media.** Inventory the entry, scroll positions, destinations, sheets, keyboard, confirmation and result. Keep one platform, revision, locale, theme, device and viewer role. Choose a baseline per state. Mix sources as needed. A continuous route or a recording of a proposed feature is never required.
+
+1. Pin the supplied repo. For a large project use a shallow partial clone and read selected blobs. Keep the checkout and your component generator outside the run, for example in `inputs/`.
 
 ```sh
-repo=TelegramMessenger/Telegram-iOS
-rev=$(gh api "repos/$repo/commits/master" --jq .sha)
-gh api "repos/$repo/git/trees/$rev?recursive=1" > tree.json
-# If truncated, query the relevant subtree separately.
-path=submodules/TelegramUI/Components/Gifts/GiftViewScreen/Sources/GiftViewScreen.swift
-gh api "repos/$repo/contents/$path?ref=$rev" -H 'Accept: application/vnd.github.raw+json' > GiftViewScreen.swift
+cd inputs
+git clone --depth 1 --filter=blob:none --no-checkout https://github.com/TelegramMessenger/Telegram-iOS.git app
+rev=$(git -C app rev-parse HEAD)
+git -C app ls-tree -r --name-only "$rev" | grep -E 'GiftViewScreen|StarsWithdrawalScreen|GiftOfferBubble'
+git -C app show "$rev:submodules/TelegramUI/Components/Stars/StarsWithdrawalScreen/Sources/StarsWithdrawalScreen.swift" > offer.swift
+cd ..
 ```
 
-3. Use genuine full-window frames of that state from the user, the app or official material when available. Preserve unchanged pixels, separate moving elements, and match the actual transitions. Prefer existing localized resources, type metrics, safe areas, artwork and animations. Use authorized assets. Do not invent substitute icons, emoji, gift illustrations, generic cards, gradients, glass, or new navigation for existing UI. Example scripts demonstrate rendering mechanics only.
-4. Use code for measurements and native behavior. It cannot certify a hand-drawn replica. If an authentic base is missing, look for original captures in the repository, supplied files and authorized first-party materials. Use the real target renderer when available and permitted. Without the required pixels, request a single short recording of the missing route. Do this before generating UI or previews. An explicit request for a separate redesign changes the scope. It must come from the user.
-5. Apply only the feature changes on separate layers. Compare the prepared and encoded frames side by side with their references at the same scale. Hide the new layers. The original interface should remain, including the controls that move to make room. Compare intermediate frames for streaks, tears, doubled text and stationary bars sliding with the content. Reject inconsistent assets and altered unrelated UI even when pixel checks pass.
+2. Follow the active route to layout calculations, conditional actions, theme, localized strings, icon catalogs and animation files. Use the actual renderer where available. Search project snapshots, tests and first-party materials yourself. A matching full view can be registered directly. Use partial frames for their verified regions only. Do not stretch a marketing composition to fill a screen.
+3. For each missing view port its existing components following [the source recipe](#register-originals-first). Use real assets and typography where licensed. Translate point dimensions, clipping, type metrics, safe areas, scroll offsets and motion constants. Separate fixed bars, moving content and overlays. Use `scripts/phone_ui.py`, vector renders or HTML/CSS for this translation. No example layouts, generic cards, AI illustrations, emoji replacements or inferred extra navigation. Check every port against the pinned source **before** it becomes a baseline. List the computed and rendered bounds of key controls, text sizes and actual assets side by side. Correct mismatches. Compare against independent examples where available and record any inferred details. If a private resource is unavailable, choose an accessible equivalent state within the brief and report the limitation.
+4. Freeze these views, then add only the requested feature and necessary reflow. Hide feature layers to check the original base. Review intermediate frames for clipping, duplicated text and sliding chrome. Keep checks even when the operating system cannot run the target binary.
+
+## Websites
+
+Use the real project with safe local fixtures or an authorized public route. Render in an isolated browser. Inspect project scripts before running them. Avoid production submissions. With Playwright or playwright-core available in the project and Chromium installed, run from that project (set `SHOWTIME_CHROME=chrome` for system Chrome).
+
+```sh
+node "$SHOWTIME/scripts/web_capture.cjs" http://127.0.0.1:3000/ '[data-ready]' "$PWD/list.png"
+```
+
+Replace the selector with visible loaded content. If the agent host bundles Playwright, set `NODE_PATH` to its node_modules directory for this command. The helper uses a 402×874 mobile viewport at 3×. For other states import its `capture(page, selector, output)` after navigating with Playwright, or use existing browser tools. Verify fonts, responsive layout and loaded media. Register an actual page as `native` and note browser and URL. If the project cannot run, use its component, style and asset files with the repository recipe.
 
 ## Telegram iOS example
 
@@ -29,34 +40,49 @@ For a gift rental proposal, a sample of the new form describes only the proposed
 | Profile before and after scroll | ProfileHeaderLayout, PeerInfoHeaderNode, actions, ownership and tabs |
 | Gifts pane | PeerInfoGiftsPaneNode, PeerInfoGiftsGridLayout and GiftItemComponent. Use real model, backdrop and pattern art. Check labels against each gift. |
 | Selected gift | GiftViewScreen and its action components. Check which actions the viewer actually has. Insert only the requested action. |
-| Offer | GiftOfferAlertController and related offer screens. Reuse the appropriate sheet, fields, selectors and price formatting. Adapt the supplied rental idea here. |
+| Offer | Follow GiftViewScreen → makeStarsWithdrawalScreen → StarsWithdrawalScreen.swift, case .starGiftOffer. GiftOfferAlertController is the **acceptance confirmation**. Reuse the appropriate sheet, fields, selectors and price formatting. Adapt the supplied rental idea here. |
 | Chat, pending and accepted | ChatMessageGiftOfferBubbleContentNode and the existing chat UI. Match the same user, gift, price and 14-day term through acceptance. |
 
-Use the selected presentation theme and localized strings. A single recording can supply all existing states. Do not ask the user to send a real offer or complete a transaction for reference material. Platform code can reference gift media from the server. If the matching art is unavailable, look for an authorized capture or asset before choosing a different real gift allowed by the brief. Never derive an entire profile from a rental form or give every grid item the selected gift's title. If a request conflicts with owner-only controls, identify the conflict and resolve the intended viewer state before changing unrelated UI.
+Use the selected presentation theme and localized strings. Do not ask the user to send a real offer or complete a transaction for reference material. Platform code can reference gift media from the server. Look for actual model media in public collectible previews, official clips or bundled demos. Choose another verifiable real gift if the brief allows. Never derive an entire profile from a rental form or give every grid item the selected gift's title. For a renter, use the actions available on another person’s gift. Insert Rent beside the relevant offer action. Explain the ownership choice and proceed. Offer validity and rental length are distinct. Implement the 14-day term as a new control if needed.
 
 Use one shared state for the chosen gift, its actual art, identifier, owner, price, unit, duration and recipient. Bind the submitted values to both chat cards. Compare the **last submitted** values with pending and accepted states, allowing legitimate changes while the form is being edited.
 
 ## Register originals first
 
-Create an intake file from external inputs before drawing. Each id describes one stable state. Reuse an original for later states of the same view by listing it under separate ids. For example, two states can come from one recording.
+For `repository`, **you generate the parts**, without user media. Write an independent pre-feature generator. Read the actual commit, resolve expressions for the chosen device, and render each component to a tightly bounded PNG at final resolution. Bind each to an exact, case-sensitive source fragment and explain what you used. Record measurements, asset origins and unavoidable substitutions in the generator. Save this generator and the parts with the project. Do not split a completed screenshot into parts or include proposed UI.
+
+Example intake for `inputs/intake.json` showing two component bindings. Complete the other components (including the underlying screen) and states before production. Replace the revision and matches with your checkout's values. Here coordinates and sizes are **pixels** at 3×. Each part is placed at its natural size, in order.
 
 ```json
 {
   "app": "Telegram iOS",
   "repository": "https://github.com/TelegramMessenger/Telegram-iOS",
+  "checkout": "app",
   "revision": "4334a025cfdfcbf10ed5d98d5f07914797e7c19f",
-  "screens": [
-    {"name":"profile","file":"phone.mov","seconds":0.5,"origin":"user"},
-    {"name":"gift","file":"phone.mov","seconds":5.2,"origin":"user"}
-  ]
+  "screens": [{
+    "name": "offer", "origin": "repository",
+    "size": [1206,2622], "background": "#efeff4",
+    "parts": [
+      {"file":"title.png","at":[0,1110],
+       "source":"submodules/TelegramUI/Components/Stars/StarsWithdrawalScreen/Sources/StarsWithdrawalScreen.swift",
+       "match":"Text(text: titleString, font: Font.bold(17.0)",
+       "use":"Centered sheet title, 17 pt bold, Gift.Offer.Title in the selected locale"},
+      {"file":"currency.png","at":[48,1272],
+       "source":"submodules/TelegramUI/Components/Stars/StarsWithdrawalScreen/Sources/StarsWithdrawalScreen.swift",
+       "match":"let sideInset: CGFloat = 16.0",
+       "use":"Render the Stars and GRAM selector with 16 pt insets on both sides"}
+    ]
+  }]
 }
 ```
 
 ```sh
-python scripts/ui_sources.py inputs/intake.json --run take
+python "$SHOWTIME/scripts/ui_sources.py" inputs/intake.json --run take
 ```
 
-Use the actual pinned revision. Omit both repository fields only if no repository was supplied or used. Paths are relative to the intake. Keep originals outside the run. Omit `seconds` for screenshots. Allowed origins are `user` (their real capture), `official` (verified product frame) and `native` (actual app output). Keep the original URL or attachment identity in the run notes. Never reclassify example art as an original. The tool extracts full-resolution stills, stores hashes and creates `take/ui-sources/index.json` once. Include that index in scenario files so changes invalidate approval. Use a fresh run for different inputs.
+Use at least two visible components per repository state. Paths are relative to the intake except `source`, relative to the Git root. Registration reads committed blobs, checks the excerpts, composes the baseline and saves component evidence with hashes. It does not execute the app or translate Swift automatically.
+
+For a matching capture use a screen such as `{"name":"profile","origin":"official","file":"demo.mp4","seconds":0.5}`. Omit `seconds` for an image. Other capture origins are `native` (actual app output) and `user` (already supplied real frame). Keep originals outside the run, note their provenance and omit repo fields only when no repo was used. The tool creates `take/ui-sources/index.json` once. Include it in scenario files. Use a fresh run for different inputs.
 
 ## Evidence in the offline plan
 
@@ -70,22 +96,21 @@ Save the plan next to the ui-sources directory, e.g. `take/scene.json`. Add `ui`
     "repository": "https://github.com/TelegramMessenger/Telegram-iOS",
     "revision": "4334a025cfdfcbf10ed5d98d5f07914797e7c19f",
     "screens": [{
-      "name": "gift",
+      "name": "offer",
       "frame": 120,
-      "origin": "user",
-      "reference": "ui-sources/gift.png",
+      "origin": "repository",
+      "reference": "ui-sources/offer.png",
       "edits": [[8, 690, 386, 112]],
-      "sources": [{"file": "GiftViewScreen.swift", "symbol": "GiftViewScreen"}],
-      "changes": "Insert the rental action and reflow its immediate neighbors",
+      "changes": "Add the rental term row",
       "preserve": [[12, 64, 378, 320], [16, 402, 370, 140]]
     }]
   }
 }
 ```
 
-Use the registered images as the base layers. Each screen needs the same name, origin and reference as its entry in the index. For a repository, supply local copies of the sources implementing that state and the symbols you actually inspected. Paths resolve from the plan.
+Use the registered images as the base layers. Each screen needs the same name, origin and reference as its entry in the index. Repository parts already supply source evidence. For capture entries with a repo, add e.g. `"sources":[{"file":"ProfileHeaderLayout.swift","symbol":"ProfileHeaderLayout"}]` with the actual implementing files and symbols. Paths resolve from the plan.
 
-- `edits` is an optional list of rectangles in viewport points [x, y, width, height]. The default protects the whole screen. Specify only the new feature, necessary reflow and dynamic content. Use a real matching scroll position, keyboard state, sheet or message as the base. At least 40% of the screen must remain comparable. Where an entirely new feature fills most of the view, check a matching actual base state before the full-screen transition and review the new surface separately.
+- `edits` is an optional list of rectangles in viewport points [x, y, width, height]. The default protects the whole screen. Specify only the new feature, necessary reflow and dynamic content. Use a matching captured or source-derived scroll position, keyboard state, sheet or message as the base. At least 40% of the screen must remain comparable. Where an entirely new feature fills most of the view, check a matching base state before the full-screen transition and review the new surface separately.
 - `preserve` lists recognizable unchanged UI for additional comparison. Each sample and the frame just before each associated gesture are checked in local tiles outside the edits. Register separate stable states for a scroll, keyboard, or other changed background. Do not mask errors, shrink boxes or relax limits to pass.
 - `python scripts/offline.py check take/scene.json`, `frame` and `render` use the same comparison. Keep the report with the take. For custom rendering run check on the actual unframed video before compositing. A technical pass cannot authenticate the original files, prove that all states were listed, read rendered text or establish visual acceptance. Compare outputs side by side, including the final values, contact frames and animation interiors.
 - Use `{"mode":"capture","origin":"actual recording source"}` only for an unmodified recording. A composed screen saved as MP4 is still authored. For a genuinely original product use `original`, or `redesign` only for an explicitly requested replacement of the existing design. In either case record the user's actual direction in `brief`. Adding a feature, “make it beautiful” and “improve this example” do not authorize a redesign. Older plans need the appropriate `ui` entry for check and render.

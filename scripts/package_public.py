@@ -19,7 +19,7 @@ def build(destination):
     sources = ["README.md", "SKILL.md", "requirements.txt", "agents/openai.yaml",
                "docs/install.md", "docs/preparation.md", "docs/showtime-execution.md", "docs/review-workflow.md",
                "docs/visual-acceptance.md", "profiles/telegram-product.json",
-               "scripts/simulator/typing-driver.m"]
+               "scripts/simulator/typing-driver.m", "scripts/web_capture.cjs"]
     sources.extend(["assets/examples/attach-menu-duck.gif", "assets/examples/attach-menu-duck.mp4", "docs/offline.md", "docs/app-ui.md", "docs/server-test.md",
                     "examples/trails/build.py", "examples/trails/preview.jpg", "examples/trails/showtime.mp4",
                     "examples/reminders/build.py", "examples/reminders/showtime.mp4", "assets/inter/Inter.ttf",

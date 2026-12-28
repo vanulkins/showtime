@@ -1,4 +1,4 @@
-For CPU or Linux use the [skill instructions](../SKILL.md) and [offline setup](offline.md). Read [the source requirements](app-ui.md) before generating any existing app UI. A GitHub link and a feature mockup alone do not provide the app screens.
+For CPU or Linux use the [skill instructions](../SKILL.md) and [offline setup](offline.md). Read [the source requirements](app-ui.md) before generating any existing app UI. A prompt and accessible repo suffice. The agent obtains or builds the baseline. For source-based registration install Git.
 
 The following setup applies only to explicit native iOS capture.
 

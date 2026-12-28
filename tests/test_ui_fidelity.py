@@ -51,6 +51,87 @@ class FidelityTests(unittest.TestCase):
         scene = validate(self.plan, self.root)[0]
         return check_ui(self.plan, self.root, scene)
 
+    def repository(self):
+        if not shutil.which("git"):
+            self.skipTest("repository registration uses git")
+        shutil.rmtree(self.root / "ui-sources")
+        repo = self.root.parent / "checkout"
+        repo.mkdir()
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+        git("init", "-q")
+        git("remote", "add", "origin", "git@example.org:test/repo.git")
+        code = repo / "Profile.swift"
+        code.write_text("let barHeight = 15\nlet avatarSize = 31")
+        git("add", "Profile.swift")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
+        code.write_text("let invented = true")  # Must inspect the pinned tree
+        self.ui.update(repository="https://example.org/test/repo", revision=git("rev-parse", "HEAD"))
+        self.profile.update(origin="repository")
+        del self.profile["sources"]
+        parts = []
+        for label, match, at, size, color in [
+                ("bar", "let barHeight = 15", [0, 0], (80, 15), "navy"),
+                ("avatar", "let avatarSize = 31", [25, 30], (31, 31), "blue")]:
+            file = repo.parent / (label + ".png")
+            im = Image.new("RGBA", size)
+            if label == "bar":
+                im.paste(color, (0, 0, *size))
+            else:
+                ImageDraw.Draw(im).ellipse((0, 0, 30, 30), fill=color)
+            im.save(file)
+            parts.append(dict(source="Profile.swift", match=match, use=label, at=at, file=file.name))
+        screen = dict(name="profile", origin="repository", parts=parts, background="white", size=[80, 174])
+        return dict(checkout="checkout", revision=self.ui["revision"], repository=self.ui["repository"],
+                    app="Test", screens=[screen])
+
+    def intake(self, spec):
+        path = self.root.parent / "intake.json"
+        path.write_text(json.dumps(spec))
+        return subprocess.run([sys.executable, str(ROOT / "scripts/ui_sources.py"), str(path),
+                               "--run", str(self.root)], text=True, capture_output=True)
+
+    def test_component_baseline_survives_without_checkout(self):
+        spec = self.repository()
+        result = self.intake(spec)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        shutil.rmtree(self.root.parent / "checkout")
+        report = self.check()
+        self.assertEqual(report["reconstructed"], ["profile"])
+        self.assertIn("ui-sources/profile.json", report["inputs"])
+        (self.root / "ui-sources/profile.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "component evidence"):
+            self.check()
+
+    def test_repository_rejects_candidate_or_uncommitted_evidence(self):
+        spec = self.repository()
+        screen = spec["screens"][0]
+        screen["file"] = "base.png"
+        self.assertIn("never a scene still", self.intake(spec).stderr)
+        del screen["file"]
+        part = screen["parts"][0]
+        part["file"] = "base.png"
+        self.assertIn("individual in-bounds", self.intake(spec).stderr)
+        part.update(file="avatar.png", at=[25, 30])
+        self.assertIn("two visible components", self.intake(spec).stderr)
+        part.update(file="bar.png", match="let invented = true")
+        self.assertIn("excerpt absent", self.intake(spec).stderr)
+        spec.update(repository="https://example.org/other")
+        self.assertIn("origin does not match", self.intake(spec).stderr)
+        self.assertFalse((self.root / "ui-sources").exists())
+
+    def test_mixed_capture_and_component_states(self):
+        spec = self.repository()
+        spec["screens"].append(dict(name="detail", origin="official", file="base.png"))
+        result = self.intake(spec)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.ui["screens"].append(dict(self.profile, name="detail", frame=43, origin="official",
+                                       reference="ui-sources/detail.png",
+                                       sources=[dict(file="Profile.swift", symbol="ProfileHeader")]))
+        self.assertEqual(self.check()["reconstructed"], ["profile"])
+
     def test_feature_outside_protected_region_is_allowed(self):
         report = self.check()
         self.assertEqual(report["screens"][0]["regions"][0]["changed"], 0)
@@ -98,7 +179,7 @@ class FidelityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already exist"):
             self.register()
         shutil.rmtree(self.root / "ui-sources")
-        with self.assertRaisesRegex(ValueError, "Missing real app frames"):
+        with self.assertRaisesRegex(ValueError, "Missing UI sources"):
             self.check()
         self.original = self.root / "proposal.png"
         with self.assertRaisesRegex(ValueError, "outside the run"):
@@ -145,7 +226,7 @@ class FidelityTests(unittest.TestCase):
         result = subprocess.run([sys.executable, str(ROOT / "scripts/offline.py"), "frame",
                                  str(path), "0", str(png)], text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Missing real app frames", result.stderr)
+        self.assertIn("Missing UI sources", result.stderr)
         self.assertFalse(png.exists())
 
     def test_blank_outside_or_invalid_regions_fail(self):

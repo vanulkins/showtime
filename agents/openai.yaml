@@ -1,4 +1,4 @@
 interface:
   display_name: "showtime"
   short_description: "Create iPhone app demos on CPU or from footage"
-  default_prompt: "Use $showtime to create a product video of this app feature. For a named app, find and register real screens before drawing. Ask for missing captures instead of inventing UI."
+  default_prompt: "Use $showtime to create a product video of this app feature. Work from the prompt and repository. Render actual web views or rebuild missing native components from pinned source. Never request media."

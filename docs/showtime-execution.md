@@ -4,11 +4,11 @@ Commands assume `SHOWTIME` is the resolved skill root and `RUN_DIR` is the video
 
 ## Story
 
-For a new video, first request the user’s scenario. Once received, ask separately for their choice of top crop, bottom crop or full phone. Use any answers already provided. After both are known, use the supplied scenario to show one benefit through **context → feature entry → action → visible result → loop**. Start at the nearest understandable screen; full navigation from the home screen is unnecessary. Show the result from the beneficiary's perspective when roles differ. Give it reading time before returning to the beginning without implying that success was undone.
+Follow the scenario and framing defaults in [SKILL.md](../SKILL.md). For explicit native capture ask for any missing scenario and framing choices. Then use the supplied scenario to show one benefit through **context → feature entry → action → visible result → loop**. Start at the nearest understandable screen; full navigation from the home screen is unnecessary. Show the result from the beneficiary's perspective when roles differ. Give it reading time before returning to the beginning without implying that success was undone.
 
 Describe the setting, actors, supporting history/images and continuity. Keep names, avatars, dates and state consistent. Populate ordinary working screens plausibly; an intentionally empty editor needs no filler. Choose steps and pauses for the story, not a fixed tap count.
 
-Present the story, composition and timing for approval. Then prepare and internally review actual content and storyboard frames using [Preparation](preparation.md), and proceed through capture, export and verification without a second user approval. Record the scenario decision through [the approval contracts](review-workflow.md).
+For Simulator work or requested sign-off present the story, composition and timing for approval. Then prepare and internally review actual content and storyboard frames using [Preparation](preparation.md), and proceed through capture, export and verification without a second user approval. Record explicit approval through [the approval contracts](review-workflow.md).
 
 ## Capture
 

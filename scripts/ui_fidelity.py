@@ -6,6 +6,7 @@ import subprocess
 
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
+import repo_ui
 from ui_sources import INDEX, ORIGINS, registered
 
 from media_io import sha256
@@ -153,14 +154,18 @@ def check_ui(plan, folder, scene):
         required(item, "changes", name)
         origin = required(item, "origin", name)
         if origin not in ORIGINS:
-            raise ValueError(f"{name}: use registered user, official or native sources. "
+            raise ValueError(f"{name}: use registered user, official, native or repository sources. "
                              "A reconstruction or concept mockup cannot serve as its own baseline")
         entry = registry["screens"].get(name)
         if not entry or entry["origin"] != origin or item.get("reference") != entry["reference"]:
             raise ValueError(f"{name}: use its independently registered reference")
         if "sources" in item and "repository" not in ui:
             raise ValueError(f"{name}: include the repository and revision for code references")
-        if "repository" in ui:
+        if origin == "repository":
+            evidence = repo_ui.verify(folder / INDEX, name, entry, ui.get("revision"))
+            report["inputs"][f"{INDEX}/{evidence.name}"] = entry["source_sha256"]
+            report.setdefault("reconstructed", []).append(name)
+        if "repository" in ui and (origin != "repository" or "sources" in item):
             sources = item.get("sources")
             if not isinstance(sources, list) or not sources:
                 raise ValueError(f"{name}: inspect the implementing source, not just the repository link")

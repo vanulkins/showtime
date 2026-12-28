@@ -1,6 +1,6 @@
 # Scene preparation
 
-Apply these rules while preparing the scene for internal review. Use actual app frames in the final composition. Preparation is internal work after scenario approval, not a second user-facing approval stage.
+For offline work use [registered baselines](app-ui.md), including source-derived components, and [offline typing](offline.md#motion-recipes). Apply the visual and motion checks here. Instructions about Simulator availability, native input, installation, recording and approval receipts apply only to explicit native work. Keep preparation internal.
 
 ## Phone and background
 
@@ -10,7 +10,7 @@ Choose the model, color and background automatically to complement the app and k
 
 Save the run profile as `$RUN_DIR/profile.json` and include it in the prepared manifest’s `files`. Set `content.preparation.profile` to its `{path, sha256}` entry. Save the selected catalog device fields and `background.id` / `background.palette` in the run's profile. The product profile is a starting configuration, not a mandatory color combination. Asset paths in the phone catalog resolve relative to that catalog; profile paths resolve relative to the original profile. Resolve both before saving a run-specific copy elsewhere.
 
-Choose a model with an available matching simulator; either the approved iPhone 17 or 18 family is acceptable. Capture on that exact model using its complete native viewport. Verify the simulator's device type, not its editable display name. If the user explicitly selects an unavailable model, report the missing support before recording; do not substitute a different model without their agreement. Existing videos keep their configuration unless the user requests a migration.
+Only for Simulator capture, choose a model with an available matching simulator. Either the approved iPhone 17 or 18 family is acceptable. Capture on that exact model using its complete native viewport. Verify the simulator's device type, not its editable display name. If the user explicitly selects an unavailable model, report the missing support before recording; do not substitute a different model without their agreement. Existing videos keep their configuration unless the user requests a migration.
 
 ## Visual rules
 
