@@ -116,6 +116,44 @@ def verify_stock_actions(original, actual, name):
                 raise ValueError(f"{name}: stock Telegram menu changed. Keep existing labels and leading icons")
 
 
+def runtime_proof(ui, folder, registry, report, scene):
+    path = folder / INDEX / "runtime.json"
+    if not (path.exists() or "runtime" in registry or "runtime" in ui):
+        return False
+    if scene is None or not path.is_file() or sha256(path) != registry.get("runtime") or ui.get("runtime") != registry["runtime"]:
+        raise ValueError("Missing or changed runtime evidence. Keep the original layered run")
+    data = json.loads(path.read_text())
+    hashes = {k:v["sha256"] for k,v in registry["screens"].items()}
+    if (data["hashes"] != hashes or data["revision"] != ui.get("revision") or
+            data["repository"] != ui.get("repository") or
+            [r["name"] for r in data["observed"]] != [s["name"] for s in ui["screens"]] or
+            any(e["origin"] != "native" for e in registry["screens"].values()) or ui["screens"][0]["frame"] != 0):
+        raise ValueError("The route or app differs from the runtime captures")
+    report["inputs"][f"{INDEX}/runtime.json"] = registry["runtime"]
+    report["runtime"] = dict(target=data["target"], binding=data["binding"], frames_checked=0)
+    return True
+
+
+def verify_interval(scene, reference, plan, item, stop):
+    """Check every distinct layer pose against the captured app, including in-between ticks."""
+    if scene.size != reference.size:
+        raise ValueError("Use the original captured pixel dimensions")
+    mask = Image.new("L", reference.size, 255)
+    for box in item.get("edits", []):
+        mask.paste(0, rectangle(box, plan["viewport"], reference.size, item["name"]))
+    for box in item["preserve"]:
+        mask.paste(255, rectangle(box, plan["viewport"], reference.size, item["name"]))
+    previous = None
+    for frame in range(item["frame"], stop):
+        state = tuple(scene.state(frame))
+        if state != previous:
+            diff = ImageChops.difference(scene.draw(state), reference)
+            diff.paste((0,0,0),(0,0,*reference.size),ImageChops.invert(mask))
+            if diff.getbbox():
+                raise ValueError(f"{item['name']} frame {frame}: pixels changed outside the feature")
+            previous = state
+
+
 def check_ui(plan, folder, scene):
     """Enforce an explicit source choice on production plans, including prerendered screens."""
     ui = plan.get("ui")
@@ -126,11 +164,13 @@ def check_ui(plan, folder, scene):
     if mode != "existing" and (folder / INDEX).exists():
         raise ValueError("Registered app screens require existing mode, including in custom MP4 plans")
     report = dict(mode=mode, inputs={}, screens=[], visual_review="required")
+    if ui.get("require_app_frames") and mode != "existing":
+        raise ValueError("App frames require existing mode")
     if mode in ("original", "redesign", "capture"):
         if mode == "capture" and scene is not None:
             raise ValueError("capture requires unmodified input video")
         required(ui, "origin" if mode == "capture" else "brief", "ui")
-        if mode == "original" and any(k in ui for k in ("repository", "screens", "app")):
+        if "repository" in ui or "revision" in ui or (mode == "original" and any(k in ui for k in ("screens", "app"))):
             raise ValueError("A repository-backed app needs existing UI evidence")
         return report
     if mode != "existing":
@@ -154,9 +194,15 @@ def check_ui(plan, folder, scene):
     for key in ("app", "repository", "revision"):
         if registry.get(key) != ui.get(key):
             raise ValueError(f"UI source index mismatch: {key}")
+    runtime = runtime_proof(ui, folder, registry, report, scene)
+    if ui.get("require_app_frames") and not runtime:
+        raise ValueError("No independent local app frames. A source approximation cannot satisfy this request")
+    if "repository" in ui:
+        report["fidelity"] = ("compared to local renderer output, verify platform and state"
+                              if runtime else "no independent app render, exact match unverified")
     checks = set()
     last = -1
-    for item in screens:
+    for index, item in enumerate(screens):
         name = required(item, "name", "ui.screens")
         frame = item.get("frame")
         if type(frame) is not int or not last < frame < plan["frames"] or name in checks:
@@ -180,9 +226,10 @@ def check_ui(plan, folder, scene):
             evidence = repo_ui.verify(folder / INDEX, name, entry, ui.get("revision"))
             report["inputs"][f"{INDEX}/{evidence.name}"] = entry["source_sha256"]
             report.setdefault("reconstructed", []).append(name)
+            report["fidelity"] = "source reconstruction only, exact match unverified"
             locked = [part["stockActions"] for part in json.loads(evidence.read_text())["parts"]
                       if part["kind"] == "telegram-gift-menu"]
-        if "repository" in ui and (origin != "repository" or "sources" in item):
+        if not runtime and "repository" in ui and (origin != "repository" or "sources" in item):
             sources = item.get("sources")
             if not isinstance(sources, list) or not sources:
                 raise ValueError(f"{name}: inspect the implementing source, not just the repository link")
@@ -210,6 +257,12 @@ def check_ui(plan, folder, scene):
                 verify_stock_actions(roi, other, name)
             report["screens"].append(dict(name=name, frame=sample, origin=origin, regions=measured,
                                           compared_fraction=coverage))
+        if runtime:
+            stop = screens[index+1]["frame"] if index+1<len(screens) else plan["frames"]
+            verify_interval(scene, reference, plan, item, stop)
+            report["runtime"]["frames_checked"] += stop-frame
+            if any(not frame <= e["frame"] < stop for e in plan["events"] if e.get("screen")==name):
+                raise ValueError(f"{name}: tap outside the captured state")
     missing = set(registry["screens"]) - checks
     if missing:
         raise ValueError(f"Missing registered state(s): {sorted(missing)}")

@@ -18,6 +18,15 @@ from media_io import save_json, sha256
 ART_KINDS = ("asset", "telegram-actions", "telegram-grid", "telegram-v2-header")
 
 
+def check_kinds(name, parts):
+    supported = {"panel", "asset", "label", "value", "telegram-actions", "telegram-grid",
+                 "telegram-v2-header", "telegram-gift-sheet", "telegram-gift-menu"}
+    for part in parts:
+        if part.get("kind") not in supported:
+            raise ValueError(f"{name}: unrecognized renderer {part.get('kind')!r}. "
+                             "A custom scene cannot register itself as the original app")
+
+
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True, encoding="utf-8")
 
@@ -86,6 +95,7 @@ def compose(checkout, screen, dest, folder):
     parts = screen.get("parts")
     if "file" in screen or "seconds" in screen or not isinstance(parts, list) or len(parts) < 2:
         raise ValueError(f"{name}: assemble at least two source-backed components, never a scene still")
+    check_kinds(name, parts)
     size = screen.get("size")
     if (not isinstance(size, list) or len(size) != 2 or
             not all(type(v) is int and 0 < v <= 8192 for v in size)):
@@ -148,6 +158,7 @@ def verify(folder, name, entry, revision):
     if not path.is_file() or sha256(path) != entry["source_sha256"]:
         raise ValueError(f"{name}: missing or changed component evidence")
     record = json.loads(path.read_text(encoding="utf-8"))
+    check_kinds(name, record.get("parts", []))
     if record.get("format") != 2:
         raise ValueError(f"{name}: rebuild legacy PNG parts from pinned sources (docs/app-ui.md)")
     if (not revision or not record["revision"].startswith(revision.lower())

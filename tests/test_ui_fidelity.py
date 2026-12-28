@@ -91,6 +91,27 @@ class FidelityTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(ROOT / "scripts/ui_sources.py"), str(path),
                                "--run", str(self.root)], text=True, capture_output=True)
 
+    def test_cannot_register_scene_renderer_as_reference(self):
+        from unittest.mock import patch
+        import repo_ui
+        import source_art
+        spec = self.repository()
+        spec["checkout"] = self.root.parent / "checkout"
+        with patch.object(source_art, "render", side_effect=AssertionError("scene renderer called")):
+            register(self.root, **spec)
+        report = self.check()
+        self.assertIn("unverified", report["fidelity"])
+        self.ui["require_app_frames"] = True
+        with self.assertRaisesRegex(ValueError, "independent local app frames"):
+            self.check()
+        evidence = self.root / "ui-sources/profile.json"
+        data = json.loads(evidence.read_text())
+        data["parts"][0]["kind"] = "profile-top"
+        evidence.write_text(json.dumps(data))
+        entry = dict(source_sha256=repo_ui.sha256(evidence))
+        with self.assertRaisesRegex(ValueError, "unrecognized renderer"):
+            repo_ui.verify(evidence.parent, "profile", entry, self.ui["revision"])
+
     def test_component_baseline_survives_without_checkout(self):
         spec = self.repository()
         result = self.intake(spec)

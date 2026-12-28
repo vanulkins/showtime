@@ -21,18 +21,52 @@ cd ..
 ```
 
 2. Trace the entry point, feature switches, user role and every child view. Read the actual layout, font, theme, localization, motion and asset selectors. Record the branch, default flags, computed frames and asset names. Extract catalog art directly from Git. Load runtime content such as an individual gift model from the app's legitimate data source. Never extract a finished UI element from a video or image.
-3. Render the real project where possible. For unsupported native components use [source parts](#register-originals-first). Port missing behavior from the implementing function. Do not improvise a replacement app, silently substitute assets or use a flat drawing as its own evidence. If access to a particular asset is missing, choose a verifiable state within the brief and disclose the change.
+3. Follow device-free rendering below. Only for approximate concepts use [source parts](#register-originals-first). Do not improvise a replacement app, silently substitute assets or use a flat drawing as its own evidence. If access to a particular asset is missing, choose a verifiable state within the brief and disclose the change.
 4. Freeze the unmodified base, add only the new feature and necessary reflow, and review transitions. Validate the entire UI before minor polish. Check navigation, actions, asset identity, safe areas, localization, selection and role. A matching hash proves consistency only.
 
-## Websites
+## Device-free rendering
 
-Use the real project with safe local fixtures or an authorized public route. Render in an isolated browser. Inspect project scripts before running them. Avoid production submissions. With Playwright or playwright-core available in the project and Chromium installed, run from that project (set `SHOWTIME_CHROME=chrome` for system Chrome).
+Probe a Git checkout with `python "$SHOWTIME/scripts/runtime_ui.py" CHECKOUT`. Record the SHA. Check the project's actual build targets and test sources. Filename hits alone cannot establish that a state runs on Linux. For each requested state, follow the shipping route, including flags and viewer roles. Only use the matching target. Run reviewed code as an unprivileged user in an isolated environment with test data, no production secrets and no production actions. The tool does not sandbox project commands.
+
+### Web
+
+Run from a directory with Playwright 1.49+ and its Chromium or WebKit installed. Optionally set `SHOWTIME_CHROME=chrome` for system Chrome. Example for two pages of a static project:
 
 ```sh
-node "$SHOWTIME/scripts/web_capture.cjs" http://127.0.0.1:3000/ '[data-ready]' "$PWD/list.png"
+git clone --depth 1 https://github.com/mdn/pwa-examples.git mdn
+cat >route.json <<EOF
+{"target":"static","root":"cycletracker","app":"MDN","revision":"$(git -C mdn rev-parse HEAD)",
+ "states":[{"name":"index","ready":"h1"},
+ {"name":"detail","steps":[{"action":"tap","selector":"a[href^='javascript_functionality']"}],"ready":"#new-period"}]}
+EOF
+python "$SHOWTIME/scripts/runtime_ui.py" mdn route.json run
+python "$SHOWTIME/scripts/offline.py" check run/scene.json
 ```
 
-Replace the selector with visible loaded content. If the agent host bundles Playwright, set `NODE_PATH` to its node_modules directory for this command. The helper uses a 402×874 mobile viewport at 3×. For other states import its `capture(page, selector, output)` after navigating with Playwright, or use existing browser tools. Verify fonts, responsive layout and loaded media. Register an actual page as `native` and note browser and URL. If the project cannot run, use its component, style and asset files with the repository recipe.
+Static mode serves committed files from `root` and optional `entry` on loopback. Linked files and external resources are unsupported. For a built web project run its own server locally and replace target/root with `"target":"web","url":"http://127.0.0.1:3000/"`. Verify its build separately. Choose `engine` chromium or webkit. Each distinct state needs a visible ready selector. Steps support tap, scroll and wait with selector, or back. Verify fonts and data. A mobile viewport does not turn a website into an iOS app.
+
+### Existing project render tests
+
+Use a Linux-compatible snapshot test that mounts the actual components. Inspect its imports, fixtures, theme, entry point and output. Never feed an old screenshot, golden file, custom drawing or replacement UI. Select an existing test explicitly, for example:
+
+```sh
+python "$SHOWTIME/scripts/runtime_ui.py" app route.json run --renderer python tests/render.py
+```
+
+Example route shape (replace test path, states, SHA and pixel dimensions):
+
+```
+{"app":"Example","target":"snapshots","revision":"FULL_SHA","test":"tests/render.py",
+ "viewport":[402,874],"scale":3,"states":[{"name":"home","output":"build/home.png"}]}
+```
+
+The runner extracts ordinary Git files into a temporary directory, runs the explicitly supplied command there and expects newly generated PNGs. Install dependencies separately. The test path must be a command argument. Without `output`, the test writes NAME.png into the directory in SHOWTIME_FRAMES. SHOWTIME_STATES contains the JSON list of names. The project controls navigation. No automatic test execution from route files. Inspect test provenance separately. An arbitrary command can generate arbitrary pixels.
+
+### Check the result
+
+The generated scene holds each state for 60 ticks for review. It does not record transitions. Keep the plan and original frames, adjust layer timing and screen boundaries together, and add feature layers only in minimal `edits` areas. Replace full-screen `preserve` with unchanged controls first. All distinct poses outside edits are compared to the local frames. Raw checks work independently of device geometry. Phone export requires matching aspect. Report any one-pixel browser edge correction in runtime.json.
+
+For exact requests keep `ui.require_app_frames=true`. This checks the evidence and pixels, not whether the agent chose the correct runtime, state or test. No generic Linux interpreter executes arbitrary UIKit code. If the project has no compatible renderer, state the gap. Do not substitute a different build, ask for user media or claim parity. The following source recipes support approximate work and asset inspection only. Do not patch source_art.render, replace ART_KINDS, or register hand-drawn screens as originals. Run the stock CLI in a separate process. Earlier project checkouts can contain outdated checks.
 
 ## Telegram archives and animated gifts
 

@@ -29,6 +29,26 @@ def register(folder, app, screens, repository=None, revision=None, checkout=None
     target = folder / INDEX
     if target.exists():
         raise ValueError("UI sources already exist. Keep them intact and use a new run for new sources.")
+    if any(screen.get("origin") == "repository" for screen in screens):
+        # The scene generator may have replaced Python functions in its own process.
+        # Only pass data across this boundary. Do not import project adapters.
+        worker = ("import sys,json; sys.path.insert(0,sys.argv[1]); "
+                  "from ui_sources import _register; "
+                  "_register(**json.load(sys.stdin))")
+        payload = dict(folder=str(folder), app=app, screens=screens, repository=repository,
+                       revision=revision, checkout=str(Path(checkout).resolve()) if checkout else None)
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", worker, str(Path(__file__).resolve().parent)],
+                                input=json.dumps(payload, default=str), text=True, capture_output=True)
+        if result.returncode:
+            raise ValueError(result.stderr.strip().splitlines()[-1] if result.stderr.strip()
+                             else "Independent source rendering failed")
+        return registered(folder)
+    return _register(folder, app, screens, repository, revision, checkout)
+
+
+def _register(folder, app, screens, repository, revision, checkout):
+    folder = Path(folder)
+    target = folder / INDEX
     entries = {}
     hashes = {}
     repo = None
