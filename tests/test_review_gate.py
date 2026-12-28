@@ -59,7 +59,7 @@ class ReviewGateTests(unittest.TestCase):
             return entry
         motion = fixture("transition.mp4", b"synthetic motion fixture")
         geometry = fixture("geometry.json", b'{"device":[310,90,1300,2658],"screen":[380,157,1159,2523]}')
-        source_profile = SCRIPT.parents[1] / "profiles/telegram-product.json"
+        source_profile = SCRIPT.parents[1] / "profiles/product.json"
         profile = fixture("profile.json", source_profile.read_bytes())
         self.prepared["content"]["preparation"] = {"profile": profile,
             "viewport": {"width": 402, "height": 874}, "visible_height": 610,

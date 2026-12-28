@@ -133,10 +133,6 @@ def main():
     for item in spec["screens"]:
         if "file" in item:
             item["file"] = str(args.intake.parent / item["file"])
-        for part in item.get("parts", []):
-            for gift in part.get("gifts", []):
-                for key in ("model", "pattern"):
-                    gift[key] = str(args.intake.parent / gift[key])
     print(json.dumps(register(args.run, **spec), indent=2, ensure_ascii=False))
 
 

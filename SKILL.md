@@ -5,21 +5,14 @@ description: Create, revise or review Showtime app demos, looping GIFs, iPhone U
 
 # showtime
 
-## Repository provided? Start with the actual implementation
+## Existing product? Build from this project
 
-**Use code first, before drawing anything. Never search for or measure screenshots, blog demos, store artwork, old attempts or marketing videos, even for inspiration.** A user sketch guides only the requested change. No user media is needed. Ignore capture prerequisites and discard stale crops from earlier attempts when resuming.
-
-1. Read [Existing app UI](docs/app-ui.md). Fetch the requested commit or current default branch. Verify the SHA and trace navigation, default flags, viewer state, theme, strings, geometry, animations and asset lookups. A downloaded repo and a matching symbol do not establish fidelity.
-2. Run `python scripts/runtime_ui.py CHECKOUT` and follow [device-free rendering](docs/app-ui.md#device-free-rendering). Prefer executing the actual requested UI with local CPU software rendering. Use the same toolkit, source, flags, fonts, assets and viewer. A different platform or experimental fixture cannot establish the default UI. Never require a phone, simulator, remote service, recording or screenshots.
-   For Swift on CPU try [source execution](docs/app-ui.md#swift-on-cpu) before reimplementing geometry. Use real layout functions and the portable view bridge for supported components. Never infer UIKit parity from a geometry test.
-3. For an exact UI request set `ui.require_app_frames=true`. Keep the generated evidence. If no compatible local renderer can produce the requested state, identify that state and continue independent work. Do not invent it. For ordinary source reconstructions disclose approximations. Never patch the skill, replace its renderers, register a mock as native or use your own scene as the reference. Run the installed `scripts/offline.py check` in a separate process before previews or export. Use `frame` to inspect each state.
-4. Only then add the new feature and necessary reflow. Check individual controls and transitions against the source, including hidden states and gesture frames. Report reconstructed elements, assumptions and unresolved differences. Do not claim UIKit parity.
-
-### Recheck the requested app after installation or a scenario change
-
-A working Trails render checks the installation only. Before animation, verify that the **production environment** can open the pinned UI sources and decode each required asset. For [Telegram Gifts with a ZIP or unavailable TGS](docs/app-ui.md#telegram-archives-and-animated-gifts), use the verified archive reader and local model cache. Separate existing screens from proposed controls. Never silently replace animation with a transformed catalog still or use a reference from another platform as iOS layout.
-
-For delivery, distinguish frame count, taps and loop tests from the UI comparison. State the actual revision, route, screens compared and any substituted assets. Include the plan, registered originals, UI report and asset provenance with editable projects. Without evidence for a screen, describe its fidelity as unverified. A file count or attached source archive alone cannot establish that the video used it.
+1. Start a fresh run for this request. A feature in an existing product uses `ui.mode=existing`. Reuse another run only when the user explicitly asks to continue it. Installation samples are for smoke tests only. Never copy their content, scripts, screens or cast into a new project.
+2. Read [Existing app UI](docs/app-ui.md). Fetch the requested commit or current default branch. Run `python scripts/project_scan.py CHECKOUT TERMS...` using the requested states and repository terminology. Follow the actual route from its entry point through feature flags, role, locale, theme and screen size. Inspect the active UI implementation, assets, fonts, strings and transitions. Paths are leads, never proof.
+3. Build the unchanged states first. Use the actual project renderer, headless web build, component host or render tests. For compatible Swift use [source execution](docs/app-ui.md#swift-on-cpu). Follow code and resolved resources from the same platform. Never search old screenshots, mockups or promotion videos for existing UI. Never require user media, a simulator, remote service or phone.
+4. Choose content from the brief and current project. Follow its loaders, asset catalogs and authorized public data sources. When values are unspecified, select coherent fresh data appropriate to this scenario. Do not copy previous subjects, identifiers, language, collections, prices or outcomes. Keep selections consistent across the current sequence. Preserve explicitly requested data. Keep test content separate from UI structure.
+5. Animate only the requested change and necessary reflow. Use the same base states in the production scene. Never switch to a redesign to compensate for a missing component. For exact requests set `ui.require_app_frames=true`. If a renderer cannot run a state, report the specific gap and continue independent work. Label any permitted approximation. A geometry calculation cannot prove pixel fidelity.
+6. Review actual production states with the installed `scripts/offline.py check` and `frame`. Report the revision, states, origin, substitutions and unresolved differences. Keep the plan and source evidence with editable projects. Timing and visual fidelity are separate findings.
 
 ## Choose the source before planning
 
@@ -53,7 +46,7 @@ This file's directory is the showtime root (`SHOWTIME`). Resolve it and invoke s
 
 Keep the installed skill and assets read-only during production. Write into the video's run directory; preserve previous takes and other agents' work. Use historical pilots only when supplied as references.
 
-Before production, run `scripts/showtime_doctor.py`; add `--record --axe <driver>` when recording. New runs use [the product profile](profiles/telegram-product.json); existing runs retain their configuration.
+Before production, run `scripts/showtime_doctor.py`; add `--record --axe <driver>` when recording. New runs use [the product profile](profiles/product.json); existing runs retain their configuration.
 
 ## Read only what the task needs
 

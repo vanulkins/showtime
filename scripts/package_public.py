@@ -18,10 +18,10 @@ def build(destination):
     destination.mkdir(parents=True, exist_ok=False)
     sources = ["README.md", "SKILL.md", "requirements.txt", "requirements-ui.txt", "agents/openai.yaml",
                "docs/install.md", "docs/preparation.md", "docs/showtime-execution.md", "docs/review-workflow.md",
-               "docs/visual-acceptance.md", "profiles/telegram-product.json",
-               "scripts/simulator/typing-driver.m", "examples/swift-layout/check.swift", "examples/swift-layout/test.json",
-               "scripts/PortableViews.swift", "scripts/web_capture.cjs", "scripts/runtime_web.cjs", "scripts/telegram_snapshot.json"]
-    sources.extend(["assets/examples/attach-menu-duck.gif", "assets/examples/attach-menu-duck.mp4", "docs/offline.md", "docs/app-ui.md", "docs/server-test.md",
+               "docs/visual-acceptance.md", "profiles/product.json",
+               "scripts/simulator/typing-driver.m",
+               "scripts/PortableViews.swift", "scripts/web_capture.cjs", "scripts/runtime_web.cjs"]
+    sources.extend(["docs/offline.md", "docs/app-ui.md", "docs/server-test.md",
                     "examples/trails/build.py", "examples/trails/preview.jpg", "examples/trails/showtime.mp4",
                     "examples/reminders/build.py", "examples/reminders/showtime.mp4", "assets/inter/Inter.ttf",
                     "assets/inter/OFL.txt", "Dockerfile", ".dockerignore"])
@@ -59,7 +59,7 @@ def build(destination):
         "source": "Original showtime assets by mishanaer: phone mockups, background palettes and the After Effects tap ring export.",
         "assets": [{"file": str(path.relative_to(art)), "sha256": digest(path)} for path in sorted(art.rglob("*.png"))],
         "tap": [{"file": str(path.relative_to(destination)), "sha256": digest(path)} for path in sorted(tap.glob("*.png"))]})
-    profile_path = destination / "profiles/telegram-product.json"
+    profile_path = destination / "profiles/product.json"
     profile = json.loads(profile_path.read_text())
     # The doodle pattern is not part of the public distribution.
     for key in ("pattern", "pattern_name", "pattern_blend", "pattern_opacity"):
@@ -67,7 +67,7 @@ def build(destination):
     pastel = next(g["palette"] for g in gradients if g["id"] == "pastel")
     profile["background"].update(palette=pastel, palette_note="showtime Pastel. Starting configuration; "
                                  "choose a palette from assets/showtime/gradients.json for each new video.")
-    profile["comparison"]["labels"] = ["Telegram original", "showtime app recording"]
+    profile["comparison"]["labels"] = ["Original app", "showtime app recording"]
     profile["tap"]["tint_note"] = ("Tint for the bundled After Effects tap ring, calibrated on a light app background; "
                                    "native alpha and timing are preserved.")
     profile["notes"] = ["Keep the full native viewport; crop the composed phone at the canvas boundary.",

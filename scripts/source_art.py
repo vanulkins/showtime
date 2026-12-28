@@ -12,8 +12,6 @@ FONT = Path(__file__).resolve().parents[1] / "assets/inter/Inter.ttf"
 
 
 def blob(repo, path):
-    if getattr(repo, 'snapshot', None) is not None:
-        return repo.archive_bytes(path)
     return subprocess.check_output(["git", "-C", str(repo.root), "cat-file", "blob",
                                     repo.revision + ":" + path])
 
@@ -97,18 +95,6 @@ def render(repo, part, scale):
             raise ValueError(f"{path}: bind the asset name at its actual use site")
         return decode(blob(repo, path), Path(path).suffix.lower(), part["size"],
                       part.get("frame", 0), part.get("tint"))
-    if kind in ("telegram-gift-sheet", "telegram-gift-menu"):
-        from telegram_gift import render as gift_render
-        return gift_render(repo, part, scale)
-    if kind == "telegram-v2-header":
-        from telegram_profile import header
-        return header(repo, part, scale)
-    if kind == "telegram-actions":
-        from telegram_ui import actions
-        return actions(repo, part, scale)
-    if kind == "telegram-grid":
-        from telegram_ui import grid
-        return grid(repo, part, scale)
     if kind == "panel":
         w, h = dimensions(part["size"])
         radius = part.get("radius", 0)

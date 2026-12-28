@@ -66,7 +66,7 @@ class CompositionPolicyTests(unittest.TestCase):
                     prepare.assert_not_called()
                     encode.assert_not_called()
 
-    def test_telegram_crop_rejects_a_bottom_action(self):
+    def test_product_crop_rejects_a_bottom_action(self):
         config = compositor.use_layout(json.loads(compositor.DEFAULT_CONFIG.read_text()), None)
         self.assertEqual(config["layout"], "crop-top")
         screen = compositor.geometry(config)["screen"]
@@ -78,7 +78,7 @@ class CompositionPolicyTests(unittest.TestCase):
                 (sw, sh), (0, 0), screen, (1920, 1920))
 
     def test_product_crops_share_scale_and_mirror_edge_clearance(self):
-        profile = compositor.ROOT / "profiles/telegram-product.json"
+        profile = compositor.ROOT / "profiles/product.json"
         top = compositor.geometry(compositor.load_config(profile, "crop-top"))
         bottom = compositor.geometry(compositor.load_config(profile, "crop-bottom"))
         self.assertEqual(top["device"], [310, 90, 1300, 2658])

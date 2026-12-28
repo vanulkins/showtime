@@ -21,11 +21,11 @@ SPEC.loader.exec_module(VERIFIER)
 
 class CompareAppsTests(unittest.TestCase):
     ARCHIVE_TIMESTAMP = 315532800  # 1980-01-01 UTC, as in reproducible app archives.
-    MAIN = "Telegram"
-    CORE = "Frameworks/TelegramCore.framework/TelegramCore"
-    UI = "Frameworks/TelegramUIFramework.framework/TelegramUIFramework"
+    MAIN = "Example"
+    CORE = "Frameworks/ExampleCore.framework/ExampleCore"
+    UI = "Frameworks/ExampleUIFramework.framework/ExampleUIFramework"
     NESTED = (
-        "Frameworks/TelegramUIFramework.framework/Frameworks/Composer.framework/"
+        "Frameworks/ExampleUIFramework.framework/Frameworks/Composer.framework/"
         "ComposerRuntime"
     )
 
@@ -33,19 +33,19 @@ class CompareAppsTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.artifact = self.root / "artifact" / "Telegram.app"
-        self.installed = self.root / "installed" / "Telegram.app"
+        self.artifact = self.root / "artifact" / "Example.app"
+        self.installed = self.root / "installed" / "Example.app"
         self._write_bundle(
             self.artifact,
             self.MAIN,
-            b"telegram-main-binary",
-            CFBundleIdentifier="org.showtime.TelegramQuickAttach",
+            b"example-main-binary",
+            CFBundleIdentifier="org.showtime.ExampleQuickAttach",
             CFBundleShortVersionString="13.1.2",
             CFBundleVersion="100101",
         )
         for relative, payload in (
-            (self.CORE, b"telegram-core-binary"),
-            (self.UI, b"telegram-ui-framework"),
+            (self.CORE, b"example-core-binary"),
+            (self.UI, b"example-ui-framework"),
             (self.NESTED, b"nested-composer-binary"),
         ):
             executable = self.artifact / relative

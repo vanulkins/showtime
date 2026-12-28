@@ -5,7 +5,7 @@ or a user-supplied renderer during registration or validation.
 """
 import json
 from pathlib import Path
-from hashlib import sha1, sha256 as digest
+from hashlib import sha256 as digest
 import re
 import subprocess
 
@@ -15,12 +15,11 @@ import source_art
 from media_io import save_json, sha256
 
 
-ART_KINDS = ("asset", "telegram-actions", "telegram-grid", "telegram-v2-header")
+ART_KINDS = ("asset",)
 
 
 def check_kinds(name, parts):
-    supported = {"panel", "asset", "label", "value", "telegram-actions", "telegram-grid",
-                 "telegram-v2-header", "telegram-gift-sheet", "telegram-gift-menu"}
+    supported = {"panel", "asset", "label", "value"}
     for part in parts:
         if part.get("kind") not in supported:
             raise ValueError(f"{name}: unrecognized renderer {part.get('kind')!r}. "
@@ -37,15 +36,8 @@ class Checkout:
             raise ValueError("repository screens need checkout, repository and revision")
         self.root = Path(path).resolve()
         self.blobs = {}
-        self.snapshot = None
-        if not (self.root / ".git").exists() and repository.startswith("https://"):
-            pin = json.loads(Path(__file__).with_name("telegram_snapshot.json").read_text())
-            if (repository.rstrip("/").removesuffix(".git").lower() != pin["repository"].lower()
-                    or not pin["revision"].startswith(revision.lower())):
-                raise ValueError("No matching archive manifest. Use an actual Git checkout at the requested revision")
-            self.snapshot = pin["files"]
-            self.revision = pin["revision"]
-            return
+        if not (self.root / ".git").exists():
+            raise ValueError("Use a Git checkout of the selected project at the requested revision")
         self.revision = git(self.root, "rev-parse", "--verify", revision + "^{commit}").strip()
         if not self.revision.startswith(revision.lower()):
             raise ValueError("Use the inspected Git commit hash")
@@ -56,20 +48,7 @@ class Checkout:
             if remote.rstrip("/").removesuffix(".git").lower() != repository.rstrip("/").removesuffix(".git").lower():
                 raise ValueError("checkout origin does not match the repository URL")
 
-    def archive_bytes(self, path):
-        target = (self.root / path).resolve()
-        if path not in self.snapshot or self.root not in target.parents or not target.is_file():
-            raise ValueError(f"{path}: missing verified archive source. Use the extracted root or a Git checkout")
-        content = target.read_bytes()
-        oid = sha1(f"blob {len(content)}\0".encode()+content).hexdigest()
-        if oid != self.snapshot[path]:
-            raise ValueError(f"{path}: archive content differs from Telegram {self.revision}")
-        return content
-
     def read(self, path):
-        if self.snapshot is not None and path not in self.blobs:
-            content = self.archive_bytes(path)
-            self.blobs[path] = self.snapshot[path], content.decode("utf-8")
         if path not in self.blobs:
             spec = f"{self.revision}:{path}"
             oid = git(self.root, "rev-parse", "--verify", spec).strip()
@@ -109,19 +88,9 @@ def compose(checkout, screen, dest, folder):
     if not any(p.get("kind") in ART_KINDS for p in parts):
         raise ValueError(f"{name}: render original assets from Git. Loose component PNGs cannot establish app UI")
     for part in parts:
-        if part.get("kind") == "telegram-gift-menu":
-            if not records or records[-1]["kind"] != "telegram-gift-sheet":
-                raise ValueError("Open the gift before the context menu")
-        if part.get("kind") == "telegram-gift-sheet":
-            grid = next((p for p in parts[:len(records)] if p["kind"] == "telegram-grid"), None)
-            if not grid or part["gifts"][0] not in grid["gifts"]:
-                raise ValueError("The sheet must use the exact grid collectible")
-            canvas = Image.blend(canvas, Image.new("RGB", canvas.size), .35)
         record = checkout.evidence(part)
         x, y = part["at"]
         layer = source_art.render(checkout, part, scale)
-        if part["kind"] == "telegram-grid" and type(y) is int and 0 <= y < size[1] < y + layer.height:
-            layer = layer.crop((0, 0, layer.width, size[1] - y))
         if (type(x) is not int or type(y) is not int or min(x, y) < 0
                 or x + layer.width > size[0] or y + layer.height > size[1]
                 or layer.size == canvas.size):
@@ -133,12 +102,6 @@ def compose(checkout, screen, dest, folder):
         r, g, b = diff.split()
         visible = ImageChops.lighter(r, ImageChops.lighter(g, b)).point(lambda v: 255 if v > 4 else 0)
         owner.paste(len(records) + 1, rect, visible)
-        if part["kind"] == "telegram-gift-menu":
-            from telegram_gift import menu_layout
-            menu = menu_layout(checkout)
-            record["stockActions"] = [x/scale+12, y/scale+menu["padding"], menu["width"]-24, 3*menu["row"]]
-        if part["kind"] == "telegram-gift-sheet":
-            record["collectible"] = part["gifts"][0]["identity"]
         records.append(dict(record, kind=part["kind"], at=[x, y], size=list(layer.size),
                             sha256=digest(layer.tobytes()).hexdigest()))
     contributors = owner.getcolors(len(records) + 1)

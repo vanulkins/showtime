@@ -31,7 +31,7 @@ from gesture_timing import gesture_frame_map, write_derived_sequence
 from render_quality import audit_render, audit_delivery, audit_tap_rings, delivery_frame_count, RenderQualityError
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CONFIG = ROOT / "profiles/telegram-product.json"
+DEFAULT_CONFIG = ROOT / "profiles/product.json"
 
 
 def load_config(path, layout=None):
@@ -146,7 +146,7 @@ def use_layout(config, name):
     result["layout"] = name
     if name in PRODUCT_LAYOUTS:
         # Resolve product presets from the framework, never from a run override.
-        product = json.loads((ROOT / "profiles/telegram-product.json").read_text())
+        product = json.loads((ROOT / "profiles/product.json").read_text())
         result["device"].update(product["layouts"]["reference-crop"])
         scale = result.get("layout_scale", 1)
         if type(scale) not in (int, float) or not 1 <= scale <= 3:

@@ -12,7 +12,7 @@ import sys
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_PROFILE = ROOT / "profiles/telegram-product.json"
+DEFAULT_PROFILE = ROOT / "profiles/product.json"
 
 
 def diagnose(config_path, record=False, axe=None, tap_sequence=None):

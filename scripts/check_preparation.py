@@ -85,7 +85,7 @@ def check_preparation(manifest_path):
     if not isinstance(framing, list) or not framing:
         raise ValueError("Attach the geometry for each framing used")
     from compose_pilot import PRODUCT_LAYOUTS, ROOT, geometry, use_layout
-    product = _read_json(ROOT / "profiles/telegram-product.json")
+    product = _read_json(ROOT / "profiles/product.json")
     catalog = _read_json(ROOT / "assets/showtime/phones.json")
     phones = {phone["id"]: phone for phone in catalog["phones"]}
     for shot in framing:

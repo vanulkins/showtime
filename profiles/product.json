@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "name": "showtime Telegram product - portable",
+  "name": "showtime product - portable",
   "canvas": {
     "width": 1920,
     "height": 1920,
@@ -87,7 +87,7 @@
   "comparison": {
     "label_height": 120,
     "labels": [
-      "Telegram original",
+      "Original app",
       "showtime app recording"
     ]
   },

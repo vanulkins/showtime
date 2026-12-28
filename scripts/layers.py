@@ -90,8 +90,8 @@ class Scene:
                 if (len(images) < 2 or len(set(manifest["frame_sha256"])) < 2
                         or [self.assets[name] for name in images] != manifest["frame_sha256"]
                         or layer.get("every", 1) != manifest["every"]
-                        or layer.get("collectible") != manifest["identity"]):
-                    raise ValueError("TGS layer differs from its collectible, frame sequence or cadence")
+                        or layer.get("asset_id") != manifest["identity"]):
+                    raise ValueError("Animated layer differs from its source asset, frame sequence or cadence")
             start, end = layer.get("start", 0), layer.get("end", self.count)
             every = layer.get("every", 1)
             if (not all(type(n) is int for n in (start, end, every))

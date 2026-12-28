@@ -2,9 +2,9 @@
 
 Create app demo videos with your AI agent
 
-[![Example: Telegram attachment menu](assets/examples/attach-menu-duck.gif)](assets/examples/attach-menu-duck.mp4)
+[![Example: Trails](examples/trails/preview.jpg)](examples/trails/showtime.mp4)
 
-[Full-quality video](assets/examples/attach-menu-duck.mp4)
+[Full-quality video](examples/trails/showtime.mp4)
 
 ## How it works
 

@@ -17,7 +17,7 @@ import compose_pilot as compositor
 import showtime_doctor as doctor
 from PIL import Image
 
-PROFILE = ROOT / "profiles/telegram-product.json"
+PROFILE = ROOT / "profiles/product.json"
 
 
 class PortableProfileTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class PortableProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             (root / "profiles").mkdir()
-            copied = root / "profiles/telegram-product.json"
+            copied = root / "profiles/product.json"
             shutil.copyfile(PROFILE, copied)
             shutil.copytree(ROOT / "assets/showtime", root / "assets/showtime")
             config = compositor.load_config(copied)

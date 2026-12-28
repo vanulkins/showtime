@@ -198,8 +198,8 @@ class FidelityTests(unittest.TestCase):
         self.profile["sources"] = []
         with self.assertRaisesRegex(ValueError, "implementing source"):
             self.check()
-        self.profile["sources"] = [dict(file="Profile.swift", symbol="GiftSheet")]
-        with self.assertRaisesRegex(ValueError, "GiftSheet"):
+        self.profile["sources"] = [dict(file="Profile.swift", symbol="SettingsSheet")]
+        with self.assertRaisesRegex(ValueError, "SettingsSheet"):
             self.check()
 
     def test_reconstruction_cannot_be_its_own_reference(self):
@@ -318,8 +318,8 @@ class FidelityTests(unittest.TestCase):
         shutil.rmtree(self.root / "ui-sources")
         clip = self.root.parent / "actual.mp4"
         shutil.copy(self.root / "screen.mp4", clip)
-        index = register(self.root, "Test", [dict(name="gift", origin="user", file=str(clip), seconds=.4)])
-        with Image.open(self.root / index["screens"]["gift"]["reference"]) as frame:
+        index = register(self.root, "Test", [dict(name="details", origin="user", file=str(clip), seconds=.4)])
+        with Image.open(self.root / index["screens"]["details"]["reference"]) as frame:
             self.assertEqual(frame.tobytes(), scene.draw(scene.state(24)).tobytes())
         shutil.rmtree(self.root / "ui-sources")
         self.plan["ui"] = dict(mode="capture", origin="Test recording")
