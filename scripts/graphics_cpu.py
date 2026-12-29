@@ -98,7 +98,7 @@ def required(program, inputs):
     import re
 
     dependency = re.compile(
-        r"(?m)^\s*(?:@_exported\s+)?import\s+(?:CoreText|ImageIO|UniformTypeIdentifiers|AVFoundation)\b"
+        r"(?m)^\s*(?:@_exported\s+)?import\s+(?:CoreText|ImageIO|UniformTypeIdentifiers|AVFoundation|QuartzCore)\b"
     )
     return bool(
         dependency.search(program)
@@ -174,3 +174,32 @@ def unpack_raster(node, size):
         ):
             raise ValueError("Inconsistent custom drawing size")
         return im.convert("RGBA").crop((0, 0, *size))
+
+
+def inverse_projection(transform, x0, y0, scale):
+    """Inverse pixel mapping of a transformed z=0 layer about its anchor."""
+    a, b, c, d, tx, ty, px, py, w = transform
+    px /= scale
+    py /= scale
+    # Row-major forward 3x3 map from screen coordinates into the projected plane.
+    a += x0 * px
+    b += y0 * px
+    c += x0 * py
+    d += y0 * py
+    tx = scale * tx + x0 * w - x0 * a - y0 * c
+    ty = scale * ty + y0 * w - x0 * b - y0 * d
+    w -= x0 * px + y0 * py
+    m = (
+        d * w - ty * py,
+        tx * py - c * w,
+        c * ty - tx * d,
+        ty * px - b * w,
+        a * w - tx * px,
+        tx * b - a * ty,
+        b * py - d * px,
+        c * px - a * py,
+        a * d - c * b,
+    )
+    if abs(m[-1]) < 1e-12 or abs(a * m[0] + c * m[3] + tx * m[6]) < 1e-12:
+        return None
+    return tuple(value / m[-1] for value in m[:8])

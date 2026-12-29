@@ -244,7 +244,8 @@ public final class UIBezierPath {
 }
 
 extension UIView {
-    func stRasterized() -> Data? {
+    func stRasterized(_ layer:CALayer) -> Data? {
+        let bounds=layer.bounds, alpha=layer.opacity, isHidden=layer.isHidden
         let scale = UIScreen.main.scale
         guard !isHidden, alpha > 0, !bounds.isEmpty else { return nil }
         let w = (bounds.width*scale).rounded(.up), h = (bounds.height*scale).rounded(.up)
@@ -272,6 +273,7 @@ extension UIView {
                 ctx.restoreGState()
             }
         }
+        layer.draw(in:ctx)
         draw(bounds)
         stOwner?.stDraw(bounds)
         if let image = (self as? UIImageView)?.image, image.name.isEmpty { image.draw(in:bounds) }

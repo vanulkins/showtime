@@ -34,6 +34,14 @@ def project_path(name):
     return path
 
 
+ANIMATIONS = {
+    "CAAnimation",
+    "CAPropertyAnimation",
+    "CABasicAnimation",
+    "CASpringAnimation",
+}
+
+
 def wrappers(module, exports):
     """Emit type checked calls. The project header remains the authority for each call."""
     header, body, swift = [], [], ["@_exported import UIKit", "import STBridge"]
@@ -66,7 +74,15 @@ def wrappers(module, exports):
             stmt = f"return {invoke};"
         else:
             stmt = f"return (__bridge_retained void *){invoke};"
-            bridge = f"STObject(retained: {bridge})"
+            native_result = f"STObject(retained: {bridge})"
+            if result in ANIMATIONS:
+                cast = "" if result == "CAAnimation" else " as! " + result
+                bridge = (
+                    f"\n#if ST_GRAPHICS\nreturn CAAnimation.stBridge({bridge}){cast}\n"
+                    f"#else\nreturn {native_result}\n#endif\n"
+                )
+            else:
+                bridge = native_result
         body.append(prototype + " { @autoreleasepool { " + stmt + " } }")
         swift.append(
             f"public func {name}({', '.join(decl)}) -> {identifier(result)} {{ {bridge} }}"
@@ -211,7 +227,14 @@ def build(repo, modules, folder, hashes, env):
     (folder / "Objects.swift").write_text(
         (ROOT / "Objects.swift").read_text()
         + "\n"
-        + "\n".join(f"public typealias {t} = STObject" for t in sorted(aliases))
+        + "\n".join(
+            f"public typealias {t} = STObject" for t in sorted(aliases - ANIMATIONS)
+        )
+        + "\n#if !ST_GRAPHICS\n"
+        + "\n".join(
+            f"public typealias {t} = STObject" for t in sorted(aliases & ANIMATIONS)
+        )
+        + "\n#endif\n"
     )
     cmd.extend(
         [

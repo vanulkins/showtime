@@ -62,6 +62,7 @@ public class UIScreen {
         CGRect(x:0,y:0,width:Int(env["ST_WIDTH"] ?? "0") ?? 0,height:Int(env["ST_HEIGHT"] ?? "0") ?? 0)
     }
 }
+#if !ST_GRAPHICS
 open class CALayer: STAssociated {
     public init() {}
     public let stAssociations = STAssociations()
@@ -102,6 +103,8 @@ open class CALayer: STAssociated {
     var masksToBounds = false
 }
 
+#endif
+
 protocol STBackingNode: AnyObject {
     var view: UIView { get }
     func layout()
@@ -115,6 +118,17 @@ open class UIView: Hashable, STAssociated {
     public let stAssociations = STAssociations()
     public static func ==(a: UIView,b: UIView) -> Bool { a === b }
     public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+    #if ST_GRAPHICS
+    open var transform:CGAffineTransform {
+        get { layer.affineTransform() }
+        set { layer.setAffineTransform(newValue) }
+    }
+    open var frame:CGRect { get { layer.frame } set { layer.frame=newValue } }
+    open var bounds:CGRect { get { layer.bounds } set { layer.bounds=newValue } }
+    open var center:CGPoint { get { layer.position } set { layer.position=newValue } }
+    open class var layerClass:AnyClass { CALayer.self }
+    public internal(set) var layer = CALayer()
+    #else
     var transform = CGAffineTransform.identity
     var frame: CGRect
     var bounds: CGRect {
@@ -127,6 +141,7 @@ open class UIView: Hashable, STAssociated {
     }
     private var stOrigin = CGPoint.zero
     var layer = CALayer()
+    #endif
     weak var stOwner: STBackingNode?
     private func toWindow(_ p: CGPoint) -> CGPoint {
         let local = CGPoint(x:p.x-bounds.midX,y:p.y-bounds.midY).applying(transform)
@@ -213,22 +228,43 @@ open class UIView: Hashable, STAssociated {
         get { layer.masksToBounds }
         set { layer.masksToBounds = newValue }
     }
+    #if ST_GRAPHICS
+    open var isHidden:Bool { get { layer.isHidden } set { layer.isHidden=newValue } }
+    open var alpha:CGFloat { get { CGFloat(layer.opacity) } set { layer.opacity=Float(newValue) } }
+    #else
     var isHidden = false
-    var isUserInteractionEnabled = true
     var alpha: CGFloat = 1
+    #endif
+    open var isUserInteractionEnabled = true
     var tag = 0
     private(set) var subviews: [UIView] = []
     private(set) weak var superview: UIView?
     public convenience init() { self.init(frame:.zero) }
-    public init(frame: CGRect = .zero) { self.frame = frame }
+    public init(frame: CGRect = .zero) {
+        #if ST_GRAPHICS
+        let type:AnyClass=Self.layerClass
+        if type == CAShapeLayer.self { layer=CAShapeLayer() }
+        if type == CAGradientLayer.self { layer=CAGradientLayer() }
+        if type == CATransformLayer.self { layer=CATransformLayer() }
+        layer.stView=self
+        #endif
+        self.frame=frame
+    }
     public required init?(coder: NSCoder) { fatalError("Storyboard loading is not supported") }
-    func removeFromSuperview() {
+    open func removeFromSuperview() {
+        #if ST_GRAPHICS
+        layer.removeFromSuperlayer()
+        #endif
         superview?.subviews.removeAll { $0 === self }
         superview = nil
     }
     func insertSubview(_ child: UIView, at index: Int) {
         child.removeFromSuperview()
         child.superview = self
+        #if ST_GRAPHICS
+        if index < subviews.count { layer.insertSublayer(child.layer,below:subviews[index].layer) }
+        else { layer.addSublayer(child.layer) }
+        #endif
         subviews.insert(child, at: index)
     }
     func addSubview(_ child: UIView) {
@@ -253,18 +289,39 @@ open class UIView: Hashable, STAssociated {
     }
     func setNeedsLayout() {}
     func stNode() -> [String:Any] {
+        #if ST_GRAPHICS
+        self.layer.displayIfNeeded()
+        let layer = self.layer.stPresentation()
+        let frame=layer.frame, bounds=layer.bounds
+        let alpha=CGFloat(layer.opacity), isHidden=layer.isHidden
+        let transform=layer.affineTransform()
+        let children=layer.children.sorted { $0.zPosition < $1.zPosition }.map { $0.stNode() }
+        #else
+        let children=layer.sublayers.map { $0.stNode() } + subviews.map { $0.stNode() }
+        #endif
         var node: [String: Any] = [
             "type": String(describing: type(of:self)), "frame":[frame.minX,frame.minY,frame.width,frame.height],
             "alpha":alpha, "hidden":isHidden, "clip":clipsToBounds, "radius":layer.cornerRadius,
-            "border":layer.borderWidth, "origin":[bounds.minX,bounds.minY], "children":layer.sublayers.map { $0.stNode() } + subviews.map { $0.stNode() }]
+            "border":layer.borderWidth, "origin":[bounds.minX,bounds.minY], "children":children]
         if transform != .identity {
             let t = transform
             node["transform"] = [t.a,t.b,t.c,t.d,t.tx,t.ty]
         }
         #if ST_GRAPHICS
-        if let png = stRasterized() { node["raster"] = png.base64EncodedString() }
-        #endif
+        if let png = stRasterized(layer) { node["raster"] = png.base64EncodedString() }
+        node["fill"] = layer.backgroundColor?.rgba
+        if layer.anchorPoint != CGPoint(x:0.5,y:0.5) { node["anchor"]=[layer.anchorPoint.x,layer.anchorPoint.y] }
+        let t=layer.transform
+        if t.m14 != 0 || t.m24 != 0 || t.m44 != 1 {
+            node["projection"]=[t.m11,t.m12,t.m21,t.m22,t.m41,t.m42,t.m14,t.m24,t.m44]
+        }
+        if let mask=layer.mask { node["mask"]=mask.stNode() }
+        if let c=layer.shadowColor, layer.shadowOpacity>0 {
+            node["shadow"]=[layer.shadowOffset.width,layer.shadowOffset.height,layer.shadowRadius,CGFloat(layer.shadowOpacity)] + c.rgba
+        }
+        #else
         node["fill"] = backgroundColor?.rgba
+        #endif
         node["stroke"] = layer.borderColor?.rgba
         if let label = self as? UILabel, let text = label.text {
             node["text"] = text
@@ -559,6 +616,10 @@ private func stMeasure(_ text:String, _ font:UIFont, _ size:CGSize) -> CGSize {
 var stSamples: [[String:Any]] = []
 func stSample(_ name: String, _ view: UIView) {
     view.layoutIfNeeded()
+    #if ST_GRAPHICS
+    view.layer.layoutIfNeeded()
+    STAnimationScheduler.tick()
+    #endif
     stSamples.append(["name":name, "tree":view.stNode()])
 }
 func stSample(_ name: String, _ node: STBackingNode) { stSample(name,node.view) }
@@ -595,6 +656,9 @@ public enum STClock {
         frame += 1
         STFeedback.advance(to: Double(frame) / 60)
         for link in links { link.fire() }
+        #if ST_GRAPHICS
+        STAnimationScheduler.tick()
+        #endif
     }
 }
 

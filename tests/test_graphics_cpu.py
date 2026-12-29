@@ -94,6 +94,52 @@ media.enqueue(sample!)
 media.frame = CGRect(x:0,y:76,width:10,height:10)
 parent.layer.addSublayer(media)
 stSample("start",parent)
+
+let transform=CATransform3DRotate(CATransform3DMakeScale(2,3,1),.pi / 4,0,0,1)
+precondition(NSValue(caTransform3D:transform).caTransform3DValue==transform)
+let inverted=CATransform3DConcat(transform,CATransform3DInvert(transform))
+precondition(abs(inverted.m11-1) < 1e-8 && abs(inverted.m21)<1e-8)
+final class Listener:NSObject,CAAnimationDelegate {
+    var events=[Bool]()
+    func animationDidStop(_ a:CAAnimation,finished:Bool) { events.append(finished) }
+}
+let listener=Listener()
+let shape=CAShapeLayer()
+shape.frame=CGRect(x:90,y:71,width:24,height:24)
+shape.path=UIBezierPath(ovalIn:shape.bounds).cgPath
+shape.fillColor=UIColor.blue.cgColor
+parent.layer.addSublayer(shape)
+let movement=CABasicAnimation(keyPath:"position")
+movement.fromValue=NSValue(cgPoint:CGPoint(x:22,y:83))
+movement.toValue=NSValue(cgPoint:shape.position)
+movement.timingFunction=CAMediaTimingFunction(name:.linear)
+movement.duration=1
+movement.delegate=listener
+var committed=0
+CATransaction.begin()
+CATransaction.setCompletionBlock { committed+=1 }
+shape.add(movement,forKey:"move")
+CATransaction.commit()
+movement.toValue=NSValue(cgPoint:CGPoint(x:122,y:83))
+for _ in 0..<30 { STClock.advance() }
+precondition(shape.presentation()!.position.x==62 && shape.position.x==102)
+stSample("mid",parent)
+for _ in 0..<30 { STClock.advance() }
+precondition(listener.events==[true] && committed==1 && shape.animationKeys()==nil)
+shape.add(movement,forKey:"move")
+shape.removeAllAnimations()
+precondition(listener.events==[true,false])
+let gradient=CAGradientLayer()
+gradient.frame=CGRect(x:0,y:30,width:140,height:10)
+gradient.colors=[UIColor.red.cgColor,UIColor.blue.cgColor]
+gradient.startPoint=CGPoint(x:0,y:0.5)
+gradient.endPoint=CGPoint(x:1,y:0.5)
+let mask=CALayer()
+mask.frame=CGRect(x:20,y:0,width:100,height:10)
+mask.backgroundColor=UIColor.black.cgColor
+gradient.mask=mask
+parent.layer.addSublayer(gradient)
+stSample("end",parent)
 """
 
 ROOT = Path(
@@ -119,6 +165,15 @@ class GraphicsTests(unittest.TestCase):
             self.assertEqual(im.getpixel((4, 2)), (255, 0, 0, 255))
         with self.assertRaises((ValueError, OSError)):
             swift_images.convert(b"bad", "info")
+
+    def test_projection(self):
+        matrix = graphics_cpu.inverse_projection(
+            [2, 0, 0, 2, 1, -1, 0, 0, 1], 10, 10, 3
+        )
+        self.assertEqual(matrix, (0.5, 0, 3.5, 0, 0.5, 6.5, 0, 0))
+        self.assertIsNone(
+            graphics_cpu.inverse_projection([0, 0, 0, 0, 0, 0, 0, 0, 1], 0, 0, 1)
+        )
 
     def test_graphics_import_detection(self):
         self.assertTrue(graphics_cpu.required("", {"Library": ["import CoreText"]}))
@@ -174,3 +229,12 @@ class GraphicsTests(unittest.TestCase):
                 self.assertEqual(im.getpixel((52, 94)), (255, 0, 0))
                 self.assertEqual(im.getpixel((20, 92)), (255, 255, 255))
                 self.assertLess(im.crop((0, 0, 180, 60)).getextrema()[0][0], 20)
+            with Image.open(path / "run/ui-sources/mid.png") as im:
+                self.assertEqual(im.getpixel((124, 166)), (0, 0, 255))
+                self.assertEqual(im.getpixel((204, 166)), (255, 255, 255))
+            with Image.open(path / "run/ui-sources/end.png") as im:
+                self.assertEqual(im.getpixel((204, 166)), (0, 0, 255))
+                self.assertEqual(im.getpixel((20, 70)), (255, 255, 255))
+                r, g, b = im.getpixel((140, 70))
+                self.assertLess(abs(r - b), 5)
+                self.assertEqual(g, 0)

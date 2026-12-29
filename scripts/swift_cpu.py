@@ -13,7 +13,7 @@ from pathlib import Path
 
 import source_art
 from media_io import save_json, sha256
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 from repo_ui import Checkout
 
 BRIDGE = Path(__file__).with_name("PortableViews.swift")
@@ -117,7 +117,13 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
             framework_files[name] = [graphics_cpu.ROOT / (name + ".swift")]
     framework_files["UIKit"] = [BRIDGE]
     if graphics:
-        framework_files["UIKit"].append(graphics_cpu.ROOT / "GraphicsUI.swift")
+        framework_files["UIKit"].extend(
+            graphics_cpu.ROOT / (part + ".swift")
+            for part in ("GraphicsUI", "Transforms", "Motion", "Layers", "Properties")
+        )
+        framework_files["QuartzCore"] = [graphics_cpu.ROOT / "QuartzCore.swift"]
+        if (folder / "Objects.swift").exists():
+            flags.extend(["-D", "ST_OBJC"])
         framework_files["AVFoundation"] = [graphics_cpu.ROOT / "AVFoundation.swift"]
     framework_files["AsyncDisplayKit"] = [NODES]
     if inputs.keys() & framework_files.keys():
@@ -275,7 +281,7 @@ def rgba(values):
 
 
 def draw(tree, scale, repo, assets, fonts, used):
-    def paint(node, parent, depth):
+    def paint(node, parent, depth, canvas):
         if depth > 64:
             raise ValueError("Too many nested views")
         if node["hidden"] or node["alpha"] <= 0:
@@ -293,7 +299,11 @@ def draw(tree, scale, repo, assets, fonts, used):
             or min(width, height) < 0
         ):
             raise ValueError("Unsupported view dimensions")
-        group = node["alpha"] < 1 or node["clip"] or "transform" in node
+        group = (
+            node["alpha"] < 1
+            or node["clip"]
+            or any(k in node for k in ("transform", "mask", "shadow", "projection"))
+        )
         before = None
         if group:
             before = canvas.copy()
@@ -373,7 +383,7 @@ def draw(tree, scale, repo, assets, fonts, used):
             canvas.alpha_composite(surface, (left, top))
         ox, oy = node.get("origin", (0, 0))
         for child in node["children"]:
-            paint(child, (pos[0] - ox, pos[1] - oy), depth + 1)
+            paint(child, (pos[0] - ox, pos[1] - oy), depth + 1, canvas)
         if min(width, height) > 0 and node["border"] > 0 and "stroke" in node:
             border = Image.new("RGBA", size)
             ImageDraw.Draw(border).rounded_rectangle(
@@ -394,15 +404,56 @@ def draw(tree, scale, repo, assets, fonts, used):
                         fill=255,
                     )
                 alpha = ImageChops.multiply(alpha, mask)
+            if "mask" in node:
+                image_mask = Image.new("RGBA", canvas.size)
+                paint(node["mask"], (pos[0] - ox, pos[1] - oy), depth + 1, image_mask)
+                alpha = ImageChops.multiply(alpha, image_mask.getchannel("A"))
+            if "shadow" in node and not node["clip"]:
+                dx, dy, blur, opacity, *color = node["shadow"]
+                shadow = Image.new("RGBA", canvas.size, rgba(color))
+                source = alpha.filter(
+                    ImageFilter.GaussianBlur(radius=max(0, blur * scale))
+                )
+                shadow.putalpha(
+                    source.point(lambda v: round(v * min(1, opacity * color[3])))
+                )
+                canvas.putalpha(alpha)
+                combined = Image.new("RGBA", canvas.size)
+                combined.alpha_composite(shadow, (round(dx * scale), round(dy * scale)))
+                combined.alpha_composite(canvas)
+                canvas.paste(combined)
+                alpha = canvas.getchannel("A")
             canvas.putalpha(alpha.point(lambda v: round(v * min(1, node["alpha"]))))
-            if "transform" in node:
+            if "projection" in node:
+                import graphics_cpu
+
+                anchor_x, anchor_y = node.get("anchor", (0.5, 0.5))
+                projection = graphics_cpu.inverse_projection(
+                    node["projection"],
+                    left + anchor_x * width,
+                    top + anchor_y * height,
+                    scale,
+                )
+                if projection is None:
+                    canvas.paste(before)
+                    return
+                canvas.paste(
+                    canvas.transform(
+                        canvas.size,
+                        Image.Transform.PERSPECTIVE,
+                        projection,
+                        Image.Resampling.BICUBIC,
+                    )
+                )
+            elif "transform" in node:
                 a, b, c, d, tx, ty = node["transform"]
                 det = a * d - b * c
                 if abs(det) < 1e-12:
                     canvas.paste(before)
                     return
-                x0 = left + width / 2
-                y0 = top + height / 2
+                anchor_x, anchor_y = node.get("anchor", (0.5, 0.5))
+                x0 = left + width * anchor_x
+                y0 = top + height * anchor_y
                 px = x0 + scale * tx
                 py = y0 + scale * ty
                 matrix = (
@@ -425,7 +476,7 @@ def draw(tree, scale, repo, assets, fonts, used):
             canvas.paste(before)
 
     canvas = Image.new("RGBA", tuple(round(a * scale) for a in tree["frame"][2:]))
-    paint(tree, (0, 0), 0)
+    paint(tree, (0, 0), 0, canvas)
     return canvas
 
 

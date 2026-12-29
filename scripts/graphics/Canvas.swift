@@ -503,3 +503,74 @@ public extension CGImage {
         self.init(taking:s)
     }
 }
+
+public extension CGContext {
+    func setMiterLimit(_ limit:CGFloat) { cairo_set_miter_limit(raw,limit) }
+    func setLineDash(phase:CGFloat,lengths:[CGFloat]) {
+        guard lengths.isEmpty || (lengths.allSatisfy { $0 >= 0 } && lengths.contains { $0 > 0 }) else { return }
+        cairo_set_dash(raw,lengths.map { Double($0) },Int32(lengths.count),phase)
+    }
+    func drawRadialGradient(_ gradient:CGGradient,startCenter a:CGPoint,startRadius r:CGFloat,
+                            endCenter b:CGPoint,endRadius s:CGFloat,options:CGGradientDrawingOptions) {
+        guard let p=cairo_pattern_create_radial(a.x,a.y,r,b.x,b.y,s) else { return }
+        defer { cairo_pattern_destroy(p) }
+        for (t,c) in gradient.stops { cairo_pattern_add_color_stop_rgba(p,t,c.rgba[0],c.rgba[1],c.rgba[2],c.alpha) }
+        if !options.isEmpty { cairo_pattern_set_extend(p,CAIRO_EXTEND_PAD) }
+        hasDrawing=true
+        cairo_set_source(raw,p); cairo_paint_with_alpha(raw,paint.alpha)
+        exportPixels?()
+    }
+    // Flatten in device tolerance, then compute arc lengths in the drawing coordinate system.
+    func stSegments() -> [(CGPoint,CGPoint,CGFloat)] {
+        guard let p=cairo_copy_path_flat(raw) else { return [] }
+        defer { cairo_path_destroy(p) }
+        guard let data=p.pointee.data else { return [] }
+        var segments=[(CGPoint,CGPoint,CGFloat)]()
+        var i=0, prev=CGPoint.zero, start=CGPoint.zero
+        while i<Int(p.pointee.num_data) {
+            let item=data[i].header
+            guard item.length>0 else { break }
+            var next=start
+            if item.length>1 {
+                let point=data[i+1].point
+                next=CGPoint(x:point.x,y:point.y)
+            }
+            if item.type == CAIRO_PATH_MOVE_TO { start=next }
+            else {
+                let length=hypot(next.x-prev.x,next.y-prev.y)
+                if length>0 { segments.append((prev,next,length)) }
+            }
+            prev=next
+            i+=Int(item.length)
+        }
+        return segments
+    }
+    func stTrimPath(from:CGFloat,to:CGFloat) {
+        let segments=stSegments()
+        let total=segments.reduce(CGFloat.zero) { $0+$1.2 }
+        beginPath()
+        var d:CGFloat=0, last:CGPoint?
+        for (a,b,length) in segments {
+            let lo=max(0,(from*total-d)/length), hi=min(1,(to*total-d)/length)
+            d += length
+            if lo>=hi { continue }
+            let start=CGPoint(x:a.x+(b.x-a.x)*lo,y:a.y+(b.y-a.y)*lo)
+            let end=CGPoint(x:a.x+(b.x-a.x)*hi,y:a.y+(b.y-a.y)*hi)
+            if start != last { move(to:start) }
+            addLine(to:end)
+            last=end
+        }
+    }
+}
+
+extension CGFloat: @retroactive _ObjectiveCBridgeable {
+    public typealias _ObjectiveCType=NSNumber
+    public func _bridgeToObjectiveC() -> NSNumber { NSNumber(value:Double(self)) }
+    public static func _forceBridgeFromObjectiveC(_ source:NSNumber,result:inout CGFloat?) {
+        result=CGFloat(source.doubleValue)
+    }
+    public static func _conditionallyBridgeFromObjectiveC(_ source:NSNumber,result:inout CGFloat?) -> Bool {
+        result=CGFloat(source.doubleValue); return true
+    }
+    public static func _unconditionallyBridgeFromObjectiveC(_ source:NSNumber?) -> CGFloat { CGFloat(source?.doubleValue ?? 0) }
+}
