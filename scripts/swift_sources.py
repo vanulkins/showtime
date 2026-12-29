@@ -99,7 +99,8 @@ def prepare(swift, folder, env, inputs, host):
     for start in range(0, len(pending), 48):
         batch = pending[start : start + 48]
         info = inspect(binary, [s for _, _, s in batch], env)
-        for (module, i, source), record in zip(batch, info, strict=True):
+        for index, (module, i, source) in enumerate(batch):
+            record = info[index]
             changes = record["changes"]
             after = rewrite(source, changes)
             if changes or record["issues"]:

@@ -102,7 +102,7 @@ private final class SourceVisitor:SyntaxVisitor {
             edit(member.declName,"stEnumerateWords")
             edit(node.arguments,"in: "+first.expression.trimmedDescription)
         }
-        if indexing,let first=node.arguments.first,
+        if let first=node.arguments.first,
            let literal=first.expression.as(StringLiteralExprSyntax.self),
            literal.segments.count==1, let plain=literal.segments.first?.as(StringSegmentSyntax.self),
            ["UIImage","Image","NSImage","UIColor","Color"].contains(node.calledExpression.trimmedDescription) {

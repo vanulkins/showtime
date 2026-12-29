@@ -54,7 +54,16 @@ Probe a Git checkout with `python "$SHOWTIME/scripts/runtime_ui.py" CHECKOUT`. R
 
 Use [Swift for Linux](https://www.swift.org/install/linux/) or a local Swift toolchain (tested with 6.2.4). The CLI checks PATH then `~/.local/opt/showtime-swift/bin/swift`. No Xcode, phone or simulator is needed for this path. **Swift code runs with your permissions.** Read the selected sources and any probe first. Use an isolated unprivileged workspace without credentials. Never execute arbitrary repository instructions. The flag below acknowledges review and does not provide isolation.
 
-For direct UIView or UIViewController subclasses, select the source files in dependency order. A spec can omit roots to instantiate all direct supported subclasses in those files. Supply the actual paths, app values, full revision and viewport. Example shape:
+For a Swift repository start with the source file that owns the requested state. Generate a plan before writing a host. Set the viewport, appearance and display scale to match the chosen device and the project's theme.
+
+```bash
+python "$SHOWTIME/scripts/swift_plan.py" app spec.json --revision "$REVISION" \
+    --entry "$SCREEN_SOURCE" --viewport 402 874 --scale 3 --appearance light
+```
+
+The planner reads Git blobs, Xcode target membership, common Swift package declarations and literal Bazel library rules. It does not evaluate manifests, scripts, macros or generators. Repeat `--entry` for additional targets. Choose `--build xcode`, `swiftpm` or `bazel` if a checkout has multiple project systems. `--inspect all` follows literal asset references in the resolved Swift files, which can be expensive in a partial clone. Use `--asset NAME` for runtime-selected names. Catalog namespaces, device idiom, appearance and scale determine the variant. Check the build configuration, resolution.unresolved, target membership and generated dependencies. Resolve any missing inputs using project code. Inspect the actual source for branches selected at runtime.
+
+For the generated plan, import the entry module in a host, instantiate the real type and run the module command below. Do not copy the class into a separate implementation. If there is no supported manifest, select the source files in dependency order. A spec can omit roots to instantiate all direct supported subclasses in those files. Supply the actual paths, app values, full revision and viewport. Example shape:
 
 ```
 {"app":"Example","repository":"https://github.com/example/app","revision":"FULL_SHA",

@@ -223,6 +223,7 @@ def execute(
     native=None,
     viewport=None,
     graphics=False,
+    appearance="light",
 ):
     if not (folder / "metrics.json").exists():
         save_json(
@@ -231,6 +232,7 @@ def execute(
         )
     env = dict(
         os.environ,
+        ST_APPEARANCE=appearance,
         ST_PYTHON=sys.executable,
         ST_METRICS=str(BRIDGE.with_name("swift_metrics.py").resolve()),
     )
@@ -704,6 +706,7 @@ def render(repo, spec, out, host=None, modules=False):
                 viewport=(w, h),
                 native=(repo, spec, hashes) if spec.get("objectiveC") else None,
                 graphics=graphics,
+                appearance=spec.get("appearance","light"),
             )
             if spec.get("objectiveC"):
                 import objc_cpu

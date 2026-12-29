@@ -35,6 +35,7 @@ class Checkout:
         if not path or not repository or not re.fullmatch(r"[a-fA-F0-9]{7,64}", revision or ""):
             raise ValueError("repository screens need checkout, repository and revision")
         self.root = Path(path).resolve()
+        self.repository = repository
         self.blobs = {}
         if not (self.root / ".git").exists():
             raise ValueError("Use a Git checkout of the selected project at the requested revision")
