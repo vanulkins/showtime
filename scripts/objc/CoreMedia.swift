@@ -45,7 +45,7 @@ public final class CVPixelBuffer {
 }
 
 @discardableResult public func CVPixelBufferCreate(_ allocator: CFAllocator?, _ w: Int, _ h: Int,
-    _ format: UInt32, _ options: CFDictionary?, _ out: inout CVPixelBuffer?) -> Int32 {
+    _ format: UInt32, _ options: NSDictionary?, _ out: inout CVPixelBuffer?) -> Int32 {
     guard allocator == nil, w > 0, w <= Int.max / 4 else { return -6661 }
     out = CVPixelBuffer(w,h,format,w*4,nil,nil,nil)
     return out == nil ? -6661 : 0
@@ -53,7 +53,7 @@ public final class CVPixelBuffer {
 @discardableResult public func CVPixelBufferCreateWithBytes(_ allocator: CFAllocator?, _ w: Int, _ h: Int,
     _ format: UInt32, _ bytes: UnsafeMutableRawPointer, _ stride: Int,
     _ callback: CVPixelBufferReleaseBytesCallback?, _ ref: UnsafeMutableRawPointer?,
-    _ options: CFDictionary?, _ out: inout CVPixelBuffer?) -> Int32 {
+    _ options: NSDictionary?, _ out: inout CVPixelBuffer?) -> Int32 {
     guard allocator == nil else { return -6661 }
     out = CVPixelBuffer(w,h,format,stride,bytes,callback,ref)
     return out == nil ? -6661 : 0
@@ -125,8 +125,17 @@ public final class CMSampleBuffer {
     sampleBufferOut = sample
     return 0
 }
+// NSArray's value bridging otherwise converts the mutable attachment to a Swift Dictionary.
+private final class STSampleArray: NSArray {
+    let attributes = NSMutableDictionary()
+    override var count:Int { 1 }
+    override func object(at index:Int) -> Any {
+        precondition(index == 0)
+        return attributes
+    }
+}
 public func CMSampleBufferGetSampleAttachmentsArray(_ sample: CMSampleBuffer, createIfNecessary: Bool) -> NSArray? {
-    if createIfNecessary && sample.attachments == nil { sample.attachments = [NSMutableDictionary()] }
+    if createIfNecessary && sample.attachments == nil { sample.attachments = STSampleArray() }
     return sample.attachments
 }
 #endif

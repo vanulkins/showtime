@@ -74,6 +74,42 @@ def wrappers(module, exports):
     return "\n".join(header), "\n".join(body), "\n".join(swift)
 
 
+def image_initializers(module, path, source):
+    """Expose string-based UIImage category initializers through their actual implementation."""
+    result = []
+    sections = re.findall(
+        r"@interface\s+UIImage\s*\([\w ]*\)(.*?)@end", source, re.DOTALL
+    )
+    for section in sections:
+        methods = re.findall(
+            r"-\s*\(\s*instancetype(?:\s+_\w+)?\s*\)\s*initWith([A-Z]\w*)\s*:"
+            r"\s*\(\s*NSString\s*\*(?:\s*_\w+)?\s*\)\s*\w+\s*;",
+            section,
+        )
+        for field in methods:
+            c_name = f"st_{module}_initWith{identifier(field)}"
+            label = field[:1].lower() + field[1:]
+            prototype = f"char *{c_name}(const char *name)"
+            impl = f"""#import "native/{module}/{path}"
+{prototype} {{
+    @autoreleasepool {{
+        UIImage *image = [[UIImage alloc] initWith{field}:[NSString stringWithUTF8String:name]];
+        return image.stAsset ? strdup(image.stAsset.UTF8String) : NULL;
+    }}
+}}"""
+            swift = f"""#if ST_GRAPHICS
+extension UIImage {{
+    public convenience init?({label} name:String) {{
+        guard let ptr = {c_name}(name) else {{ return nil }}
+        defer {{ st_free(ptr) }}
+        self.init(named:String(cString:ptr))
+    }}
+}}
+#endif"""
+            result.append((prototype + ";", impl, swift))
+    return result
+
+
 def build(repo, modules, folder, hashes, env):
     prefix = Path(
         os.environ.get(
@@ -126,7 +162,7 @@ def build(repo, modules, folder, hashes, env):
         cmd.append("--gcc-toolchain=" + str(gcc))
     c_files = [str(ROOT / "Bridge.m")]
     public = [(ROOT / "Bridge.h").read_text()]
-    impl = ["#import <UIKit/UIKit.h>"]
+    impl = ["#import <UIKit/UIKit.h>", "#include <string.h>"]
     swift_modules = {}
     aliases = set()
     for name, spec in modules.items():
@@ -141,6 +177,7 @@ def build(repo, modules, folder, hashes, env):
         }:
             raise ValueError("Reserved module name")
         src = folder / "native" / name
+        extensions = []
         for path in spec["files"]:
             target = src / project_path(path)
             if target.suffix not in (".m", ".h", ".c"):
@@ -150,6 +187,13 @@ def build(repo, modules, folder, hashes, env):
             hashes[path] = repo.blobs[path][0]
             if target.suffix != ".h":
                 c_files.append(str(target))
+            elif spec.get("imageInitializers", False):
+                for declaration, code, swift_code in image_initializers(
+                    name, path, target.read_text()
+                ):
+                    public.append(declaration)
+                    impl.append(code)
+                    extensions.append(swift_code)
         for base in spec.get("include", ["."]):
             cmd.append("-I" + str(src / project_path(base)))
         for header in spec.get("imports", []):
@@ -158,7 +202,7 @@ def build(repo, modules, folder, hashes, env):
         public.append(h)
         impl.append(m)
         aliases.update(identifier(t) for t in spec.get("objectTypes", []))
-        swift_modules[name] = [s]
+        swift_modules[name] = ["\n".join([s, *extensions])]
     (folder / "STBridge.h").write_text("\n".join(public))
     (folder / "module.modulemap").write_text(
         'module STBridge { header "STBridge.h" export * }\n'

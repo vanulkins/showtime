@@ -1,0 +1,370 @@
+import Foundation
+import CoreGraphics
+import CoreText
+
+extension UIColor: STForeground {
+    public func setFill() { UIGraphicsGetCurrentContext()?.setFillColor(cgColor) }
+    public func setStroke() { UIGraphicsGetCurrentContext()?.setStrokeColor(cgColor) }
+    public func set() { setFill(); setStroke() }
+}
+
+public struct UIEdgeInsets: Equatable {
+    public var top, left, bottom, right: CGFloat
+    public static let zero = Self()
+    public init(top:CGFloat = 0,left:CGFloat = 0,bottom:CGFloat = 0,right:CGFloat = 0) {
+        self.top = top; self.left = left; self.bottom = bottom; self.right = right
+    }
+}
+public extension CGRect {
+    func inset(by e:UIEdgeInsets) -> CGRect {
+        CGRect(x:minX+e.left,y:minY+e.top,width:width-e.left-e.right,height:height-e.top-e.bottom)
+    }
+}
+public struct UIAccessibilityTraits: OptionSet {
+    public let rawValue: UInt64
+    public init(rawValue:UInt64) { self.rawValue = rawValue }
+    public static let button = Self(rawValue:1)
+    public static let link = Self(rawValue:2)
+    public static let image = Self(rawValue:4)
+    public static let selected = Self(rawValue:8)
+    public static let staticText = Self(rawValue:64)
+    public static let notEnabled = Self(rawValue:256)
+    public static let adjustable = Self(rawValue:4096)
+    public static let header = Self(rawValue:65536)
+}
+open class UIAccessibilityElement: NSObject {
+    public weak var accessibilityContainer: AnyObject?
+    public init(accessibilityContainer:Any) { self.accessibilityContainer = accessibilityContainer as AnyObject }
+    open func accessibilityActivate() -> Bool { false }
+    public var accessibilityFrame = CGRect.zero
+    public var accessibilityTraits: UIAccessibilityTraits = []
+    public var accessibilityLabel: String?
+}
+public struct NSUnderlineStyle: OptionSet {
+    public let rawValue:Int
+    public init(rawValue:Int) { self.rawValue = rawValue }
+    public static let single = Self(rawValue:1)
+    public static let patternDot = Self(rawValue:0x100)
+    public static let thick = Self(rawValue:2)
+    public static let double = Self(rawValue:9)
+}
+public extension NSAttributedString.Key {
+    static let backgroundColor = Self("NSBackgroundColor")
+    static let underlineStyle = Self("NSUnderline")
+    static let underlineColor = Self("NSUnderlineColor")
+    static let strikethroughStyle = Self("NSStrikethrough")
+    static let strikethroughColor = Self("NSStrikethroughColor")
+    static let kern = Self("NSKern")
+    static let baselineOffset = Self("NSBaselineOffset")
+    static let attachment = Self("NSAttachment")
+    static let link = Self("NSLink")
+    static let strokeColor = Self("NSStrokeColor")
+    static let strokeWidth = Self("NSStrokeWidth")
+}
+public extension NSAttributedString {
+    convenience init(stEmpty:Void = ()) { self.init(string:"") }
+    func size() -> CGSize {
+        let line = CTLineCreateWithAttributedString(self)
+        var a: CGFloat = 0, d: CGFloat = 0
+        let w = CTLineGetTypographicBounds(line,&a,&d,nil)
+        return CGSize(width:w,height:a+d)
+    }
+    func draw(at point: CGPoint) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let line = CTLineCreateWithAttributedString(self)
+        var a: CGFloat = 0
+        CTLineGetTypographicBounds(line,&a,nil,nil)
+        let matrix = ctx.textMatrix, position = ctx.textPosition
+        ctx.textMatrix = CGAffineTransform(scaleX:1,y:-1)
+        ctx.textPosition = CGPoint(x:point.x,y:point.y+a)
+        CTLineDraw(line,ctx)
+        ctx.textMatrix = matrix
+        ctx.textPosition = position
+    }
+}
+
+private final class ImageStack {
+    var values: [(CGContext,CGFloat)] = []
+    static var current: ImageStack {
+        let thread = Thread.current.threadDictionary
+        let key = "ST.Graphics.ImageStack"
+        if let result = thread[key] as? ImageStack { return result }
+        let result = ImageStack()
+        thread[key] = result
+        return result
+    }
+}
+public func UIGraphicsGetCurrentContext() -> CGContext? { ImageStack.current.values.last?.0 }
+public func UIGraphicsPushContext(_ context:CGContext) { ImageStack.current.values.append((context,1)) }
+public func UIGraphicsPopContext() { _ = ImageStack.current.values.popLast() }
+public func UIGraphicsBeginImageContextWithOptions(_ size:CGSize,_ opaque:Bool,_ scale:CGFloat) {
+    let factor = scale > 0 ? scale : UIScreen.main.scale
+    let w = Int(ceil(size.width*factor)), h = Int(ceil(size.height*factor))
+    guard let ctx = CGContext(stWidth:w,height:h) else { preconditionFailure("Invalid image extent") }
+    ctx.scaleBy(x:factor,y:factor)
+    if opaque { ctx.fill(CGRect(origin:.zero,size:size)) }
+    ImageStack.current.values.append((ctx,factor))
+}
+public func UIGraphicsBeginImageContext(_ size:CGSize) { UIGraphicsBeginImageContextWithOptions(size,false,1) }
+public func UIGraphicsGetImageFromCurrentImageContext() -> UIImage? {
+    guard let (ctx,scale) = ImageStack.current.values.last, let img = ctx.makeImage() else { return nil }
+    return UIImage(cgImage:img,scale:scale,orientation:.up)
+}
+public func UIGraphicsEndImageContext() { UIGraphicsPopContext() }
+public func UIRectFill(_ rect:CGRect) { UIGraphicsGetCurrentContext()?.fill(rect) }
+
+public final class UIImage {
+    public enum ResizingMode { case tile, stretch }
+    public private(set) var resizingMode: ResizingMode = .stretch
+    public private(set) var capInsets: UIEdgeInsets = .zero
+    public enum RenderingMode { case automatic, alwaysOriginal, alwaysTemplate }
+    public enum Orientation: Int { case up, down, left, right, upMirrored, downMirrored, leftMirrored, rightMirrored }
+    public let name: String
+    public let scale: CGFloat
+    public let imageOrientation: Orientation
+    public let cgImage: CGImage?
+    public var size: CGSize {
+        guard let img = cgImage else { return .zero }
+        return CGSize(width:CGFloat(img.width)/scale,height:CGFloat(img.height)/scale)
+    }
+    public private(set) var renderingMode: RenderingMode = .automatic
+    public init(cgImage:CGImage,scale:CGFloat = 1,orientation:Orientation = .up) {
+        self.cgImage = cgImage
+        self.scale = scale
+        imageOrientation = orientation
+        name = ""
+    }
+    public convenience init?(data: Data, scale:CGFloat = 1) {
+        guard let image = CGImage(png:data) else { return nil }
+        self.init(cgImage:image,scale:scale)
+    }
+    private static let assets: [String:[String:Any]] = {
+        guard let data = try? Data(contentsOf:URL(fileURLWithPath:"graphics-assets.json")) else { return [:] }
+        return (try? JSONSerialization.jsonObject(with:data)) as? [String:[String:Any]] ?? [:]
+    }()
+    public init?(named name:String) {
+        guard let asset = Self.assets[name], let file = asset["path"] as? String,
+              let data = try? Data(contentsOf:URL(fileURLWithPath:file)), let image = CGImage(png:data) else { return nil }
+        cgImage = image
+        self.name = name
+        scale = (asset["scale"] as? NSNumber)?.doubleValue ?? 1
+        imageOrientation = .up
+    }
+    public convenience init?(named name:String,in bundle:Bundle?,compatibleWith:Any?) { self.init(named:name) }
+    public func pngData() -> Data? { cgImage?.pngData() }
+    public func resizableImage(withCapInsets insets:UIEdgeInsets,resizingMode mode:ResizingMode = .stretch) -> UIImage {
+        let copy = withRenderingMode(renderingMode)
+        copy.capInsets = insets
+        copy.resizingMode = mode
+        return copy
+    }
+    public func stretchableImage(withLeftCapWidth left:Int,topCapHeight top:Int) -> UIImage {
+        resizableImage(withCapInsets:UIEdgeInsets(top:CGFloat(top),left:CGFloat(left),
+                         bottom:max(0,size.height-CGFloat(top)-1),right:max(0,size.width-CGFloat(left)-1)))
+    }
+    public func withRenderingMode(_ mode:RenderingMode) -> UIImage {
+        guard let image = cgImage else { return self }
+        let value = UIImage(cgImage:image,scale:scale,orientation:imageOrientation)
+        value.renderingMode = mode
+        return value
+    }
+    public func draw(in rect:CGRect,blendMode:CGBlendMode = .normal,alpha:CGFloat = 1) {
+        guard let img = cgImage, let ctx = UIGraphicsGetCurrentContext() else { return }
+        ctx.saveGState()
+        ctx.setBlendMode(blendMode)
+        ctx.setAlpha(alpha)
+        if capInsets == .zero || rect.size == size {
+            drawPatch(img,in:rect,context:ctx)
+        } else {
+            // Fixed caps keep their physical point size. Only the center bands stretch.
+            func stops(_ total:CGFloat,_ a:CGFloat,_ b:CGFloat) -> [CGFloat] {
+                let k = a+b > total ? total/(a+b) : 1
+                return [0,(a*k*scale).rounded()/scale,total-(b*k*scale).rounded()/scale,total]
+            }
+            let sx = stops(size.width,capInsets.left,capInsets.right)
+            let sy = stops(size.height,capInsets.top,capInsets.bottom)
+            let dx = stops(rect.width,capInsets.left,capInsets.right)
+            let dy = stops(rect.height,capInsets.top,capInsets.bottom)
+            for y in 0..<3 {
+                for x in 0..<3 {
+                    let source = CGRect(x:(sx[x]*scale).rounded(),y:(sy[y]*scale).rounded(),
+                        width:((sx[x+1]-sx[x])*scale).rounded(),height:((sy[y+1]-sy[y])*scale).rounded())
+                    let target = CGRect(x:rect.minX+dx[x],y:rect.minY+dy[y],
+                        width:dx[x+1]-dx[x],height:dy[y+1]-dy[y])
+                    guard !target.isEmpty, let patch = img.cropping(to:source) else { continue }
+                    if resizingMode == .stretch || (x != 1 && y != 1) {
+                        drawPatch(patch,in:target,context:ctx)
+                    } else {
+                        ctx.saveGState()
+                        ctx.clip(to:target)
+                        let step = CGSize(width:source.width/scale,height:source.height/scale)
+                        var py = target.minY
+                        while py < target.maxY {
+                            var px = target.minX
+                            while px < target.maxX {
+                                drawPatch(patch,in:CGRect(origin:CGPoint(x:px,y:py),size:step),context:ctx)
+                                px += step.width
+                            }
+                            py += step.height
+                        }
+                        ctx.restoreGState()
+                    }
+                }
+            }
+        }
+        ctx.restoreGState()
+    }
+    private func drawPatch(_ patch:CGImage,in r:CGRect,context ctx:CGContext) {
+        ctx.saveGState()
+        ctx.translateBy(x:r.minX,y:r.maxY)
+        ctx.scaleBy(x:1,y:-1)
+        ctx.draw(patch,in:CGRect(origin:.zero,size:r.size))
+        ctx.restoreGState()
+    }
+    public func draw(at point:CGPoint) { draw(in:CGRect(origin:point,size:size)) }
+}
+public final class UIBezierPath {
+    private let path = CGMutablePath()
+    public var cgPath: CGPath { path }
+    public var lineWidth: CGFloat = 1
+    public init() {}
+    public init(roundedRect r:CGRect,cornerRadius c:CGFloat) {
+        path.addPath(CGPath(roundedRect:r,cornerWidth:c,cornerHeight:c,transform:nil))
+    }
+    public init(rect:CGRect) { path.addRect(rect) }
+    public init(ovalIn rect:CGRect) { path.addEllipse(in:rect) }
+    public init(cgPath:CGPath) { path.addPath(cgPath) }
+    public func move(to p:CGPoint) { path.move(to:p) }
+    public func addLine(to p:CGPoint) { path.addLine(to:p) }
+    public func addCurve(to p:CGPoint,controlPoint1 a:CGPoint,controlPoint2 b:CGPoint) { path.addCurve(to:p,control1:a,control2:b) }
+    public func close() { path.closeSubpath() }
+    public func fill() { guard let ctx = UIGraphicsGetCurrentContext() else { return }; ctx.addPath(path); ctx.fillPath() }
+    public func stroke() { guard let ctx = UIGraphicsGetCurrentContext() else { return }; ctx.addPath(path); ctx.setLineWidth(lineWidth); ctx.strokePath() }
+    public func addClip() { guard let ctx = UIGraphicsGetCurrentContext() else { return }; ctx.addPath(path); ctx.clip() }
+}
+
+extension UIView {
+    func stRasterized() -> Data? {
+        let scale = UIScreen.main.scale
+        guard !isHidden, alpha > 0, !bounds.isEmpty else { return nil }
+        let w = (bounds.width*scale).rounded(.up), h = (bounds.height*scale).rounded(.up)
+        guard w.isFinite && h.isFinite, max(w,h) <= 16384, w*h <= 12000000,
+              let ctx = CGContext(stWidth:Int(w),height:Int(h)) else { return nil }
+        ctx.scaleBy(x:scale,y:scale)
+        ctx.translateBy(x:-bounds.minX,y:-bounds.minY)
+        UIGraphicsPushContext(ctx)
+        defer { UIGraphicsPopContext() }
+        if let pixels = layer.contents as? CGImage {
+            var picture = UIImage(cgImage:pixels,scale:layer.contentsScale)
+            let c = layer.contentsCenter
+            if c != CGRect(x:0,y:0,width:1,height:1) {
+                let sz = picture.size
+                let caps = UIEdgeInsets(top:c.minY*sz.height,left:c.minX*sz.width,
+                    bottom:(1-c.maxY)*sz.height,right:(1-c.maxX)*sz.width)
+                picture = picture.resizableImage(withCapInsets:caps)
+            }
+            picture.draw(in:bounds)
+            if let tint = layer.layerTintColor {
+                ctx.saveGState()
+                ctx.setBlendMode(.sourceIn)
+                ctx.setFillColor(tint)
+                ctx.fill(bounds)
+                ctx.restoreGState()
+            }
+        }
+        draw(bounds)
+        stOwner?.stDraw(bounds)
+        if let image = (self as? UIImageView)?.image, image.name.isEmpty { image.draw(in:bounds) }
+        return ctx.hasDrawing ? ctx.makeImage()?.pngData() : nil
+    }
+}
+
+public extension UIColor {
+    @discardableResult func getRed(_ r:UnsafeMutablePointer<CGFloat>?,green g:UnsafeMutablePointer<CGFloat>?,
+                 blue b:UnsafeMutablePointer<CGFloat>?,alpha a:UnsafeMutablePointer<CGFloat>?) -> Bool {
+        r?.pointee = rgba[0]; g?.pointee = rgba[1]; b?.pointee = rgba[2]; a?.pointee = rgba[3]
+        return true
+    }
+    @discardableResult func getWhite(_ w:UnsafeMutablePointer<CGFloat>?,alpha a:UnsafeMutablePointer<CGFloat>?) -> Bool {
+        guard rgba[0] == rgba[1], rgba[1] == rgba[2] else { return false }
+        w?.pointee = rgba[0]; a?.pointee = rgba[3]
+        return true
+    }
+}
+
+public extension String {
+    // Foundation on Linux omits .byWords. Let its ICU engine segment Unicode word boundaries.
+    func stEnumerateWords(in region:Range<String.Index>, using body:(String?,Range<String.Index>,Range<String.Index>,inout Bool)->Void) {
+        let pattern = try! NSRegularExpression(pattern:"\\b.+?\\b",options:[.useUnicodeWordBoundaries,.dotMatchesLineSeparators])
+        for match in pattern.matches(in:self,range:NSRange(region,in:self)) {
+            guard let r = Range(match.range,in:self), self[r].contains(where:{ $0.isLetter || $0.isNumber }) else { continue }
+            var stop = false
+            body(String(self[r]),r,r,&stop)
+            if stop { break }
+        }
+    }
+}
+
+public extension NSMutableDictionary {
+    func setValue(_ value:Any?,forKey key:String) {
+        if let value { self[key] = value } else { removeObject(forKey:key) }
+    }
+}
+
+public enum UIDisplayGamut { case unspecified, SRGB, P3 }
+public enum UIUserInterfaceStyle: Int { case unspecified, light, dark }
+public enum UIUserInterfaceIdiom: Int { case unspecified = -1, phone, pad, tv, carPlay, mac, vision }
+public enum UIUserInterfaceSizeClass: Int { case unspecified, compact, regular }
+public final class UITraitCollection {
+    public static let current = UITraitCollection()
+    public var displayGamut: UIDisplayGamut = .SRGB
+    public var displayScale: CGFloat { UIScreen.main.scale }
+    public var userInterfaceStyle: UIUserInterfaceStyle
+    public var userInterfaceIdiom: UIUserInterfaceIdiom { UIScreen.main.bounds.width >= 768 ? .pad : .phone }
+    public var horizontalSizeClass: UIUserInterfaceSizeClass { UIScreen.main.bounds.width >= 600 ? .regular : .compact }
+    public var verticalSizeClass: UIUserInterfaceSizeClass { UIScreen.main.bounds.height >= 480 ? .regular : .compact }
+    public init(userInterfaceStyle: UIUserInterfaceStyle = .unspecified) {
+        if userInterfaceStyle != .unspecified { self.userInterfaceStyle = userInterfaceStyle }
+        else { self.userInterfaceStyle = ProcessInfo.processInfo.environment["ST_APPEARANCE"] == "dark" ? .dark : .light }
+    }
+}
+public extension UIScreen { var traitCollection: UITraitCollection { .current } }
+public extension UIView { var traitCollection: UITraitCollection { .current } }
+
+public final class UIGraphicsImageRendererFormat {
+    public enum Range { case unspecified, automatic, standard, extended }
+    public var preferredRange: Range = .standard
+    public var scale = UIScreen.main.scale
+    public var opaque = false
+    public init() {}
+    public static func preferred() -> UIGraphicsImageRendererFormat { Self.init() }
+}
+public final class UIGraphicsImageRendererContext {
+    public let cgContext: CGContext
+    fileprivate init(_ ctx:CGContext) { cgContext = ctx }
+    public func fill(_ rect:CGRect) { cgContext.fill(rect) }
+    public func stroke(_ rect:CGRect) { cgContext.stroke(rect) }
+}
+public final class UIGraphicsImageRenderer {
+    public let bounds: CGRect
+    public let format: UIGraphicsImageRendererFormat
+    public init(bounds:CGRect,format:UIGraphicsImageRendererFormat = .init()) {
+        self.bounds = bounds
+        self.format = format
+    }
+    public convenience init(size:CGSize,format:UIGraphicsImageRendererFormat = .init()) {
+        self.init(bounds:CGRect(origin:.zero,size:size),format:format)
+    }
+    public func image(actions:(UIGraphicsImageRendererContext)->Void) -> UIImage {
+        precondition(format.preferredRange != .extended,"Extended range rendering is unavailable")
+        UIGraphicsBeginImageContextWithOptions(bounds.size,format.opaque,format.scale)
+        defer { UIGraphicsEndImageContext() }
+        let ctx = UIGraphicsGetCurrentContext()!
+        ctx.translateBy(x:-bounds.minX,y:-bounds.minY)
+        actions(UIGraphicsImageRendererContext(ctx))
+        return UIGraphicsGetImageFromCurrentImageContext()!
+    }
+    public func pngData(actions:(UIGraphicsImageRendererContext)->Void) -> Data {
+        image(actions:actions).pngData()!
+    }
+}

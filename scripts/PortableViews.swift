@@ -1,5 +1,8 @@
 // CPU subset. Unsupported view APIs should produce compiler errors.
 @_exported import Foundation
+#if ST_GRAPHICS
+@_exported import CoreText
+#endif
 #if ST_SEPARATE_MODULES
 @_exported import ObjectiveC
 @_exported import AudioToolbox
@@ -15,22 +18,32 @@ func stJSON(_ value: Any) -> Any {
     return value
 }
 
-public struct UIColor: Equatable {
+public final class UIColor: Hashable {
+    public static func ==(a:UIColor,b:UIColor) -> Bool { a.rgba == b.rgba }
+    public func hash(into hasher:inout Hasher) { hasher.combine(rgba) }
+    public func isEqual(_ other:Any?) -> Bool { (other as? UIColor) == self }
     let rgba: [CGFloat]
     init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
         rgba = [red, green, blue, alpha]
     }
-    init(white: CGFloat, alpha: CGFloat) {
+    convenience init(white: CGFloat, alpha: CGFloat) {
         self.init(red: white, green: white, blue: white, alpha: alpha)
     }
-    init(rgb: UInt32, alpha: CGFloat = 1) {
+    convenience init(rgb: UInt32, alpha: CGFloat = 1) {
         self.init(red: CGFloat(rgb >> 16 & 255)/255, green: CGFloat(rgb >> 8 & 255)/255,
                   blue: CGFloat(rgb & 255)/255, alpha: alpha)
     }
     func withAlphaComponent(_ a: CGFloat) -> UIColor {
         UIColor(red: rgba[0], green: rgba[1], blue: rgba[2], alpha: a)
     }
+    #if ST_GRAPHICS
+    public var cgColor: CGColor { CGColor(red:rgba[0],green:rgba[1],blue:rgba[2],alpha:rgba[3]) }
+    public convenience init(cgColor:CGColor) {
+        self.init(red:cgColor.rgba[0],green:cgColor.rgba[1],blue:cgColor.rgba[2],alpha:cgColor.rgba[3])
+    }
+    #else
     var cgColor: UIColor { self }
+    #endif
     static let clear = UIColor(white: 0, alpha: 0)
     static let white = UIColor(white: 1, alpha: 1)
     static let black = UIColor(white: 0, alpha: 1)
@@ -49,8 +62,11 @@ public class UIScreen {
         CGRect(x:0,y:0,width:Int(env["ST_WIDTH"] ?? "0") ?? 0,height:Int(env["ST_HEIGHT"] ?? "0") ?? 0)
     }
 }
-public class CALayer: STAssociated {
+open class CALayer: STAssociated {
+    public init() {}
     public let stAssociations = STAssociations()
+    public var contents: Any?
+    public var contentsScale: CGFloat = 1
     public var shouldRasterize = false
     public var rasterizationScale: CGFloat = 1
     var frame = CGRect.zero
@@ -74,14 +90,24 @@ public class CALayer: STAssociated {
     }
     var cornerRadius: CGFloat = 0
     var borderWidth: CGFloat = 0
+    #if ST_GRAPHICS
+    public var layerTintColor: CGColor?
+    public var contentsCenter = CGRect(x:0,y:0,width:1,height:1)
+    var borderColor: CGColor?
+    var backgroundColor: CGColor?
+    #else
     var borderColor: UIColor?
     var backgroundColor: UIColor?
+    #endif
     var masksToBounds = false
 }
 
 protocol STBackingNode: AnyObject {
     var view: UIView { get }
     func layout()
+    #if ST_GRAPHICS
+    func stDraw(_ bounds:CGRect)
+    #endif
     func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView?
 }
 public class UIEvent {}
@@ -172,10 +198,17 @@ open class UIView: Hashable, STAssociated {
     }
     func sizeThatFits(_ size: CGSize) -> CGSize { bounds.size }
     func sizeToFit() { frame.size = sizeThatFits(CGSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude)) }
+    #if ST_GRAPHICS
+    var backgroundColor: UIColor? {
+        get { layer.backgroundColor.map(UIColor.init(cgColor:)) }
+        set { layer.backgroundColor = newValue?.cgColor }
+    }
+    #else
     var backgroundColor: UIColor? {
         get { layer.backgroundColor }
         set { layer.backgroundColor = newValue }
     }
+    #endif
     var clipsToBounds: Bool {
         get { layer.masksToBounds }
         set { layer.masksToBounds = newValue }
@@ -186,7 +219,8 @@ open class UIView: Hashable, STAssociated {
     var tag = 0
     private(set) var subviews: [UIView] = []
     private(set) weak var superview: UIView?
-    init(frame: CGRect = .zero) { self.frame = frame }
+    public convenience init() { self.init(frame:.zero) }
+    public init(frame: CGRect = .zero) { self.frame = frame }
     public required init?(coder: NSCoder) { fatalError("Storyboard loading is not supported") }
     func removeFromSuperview() {
         superview?.subviews.removeAll { $0 === self }
@@ -201,7 +235,17 @@ open class UIView: Hashable, STAssociated {
         child.removeFromSuperview()
         insertSubview(child, at: subviews.count)
     }
-    func layoutSubviews() {}
+    open func layoutSubviews() {}
+    open var accessibilityElements: [Any]? = nil
+    public var isOpaque = false
+    public var isAccessibilityElement = false
+    public var accessibilityLabel: String?
+    public var accessibilityValue: String?
+    public var accessibilityHint: String?
+    open func draw(_ rect:CGRect) {}
+    private var displayGeneration = 0
+    public func setNeedsDisplay() { displayGeneration &+= 1 }
+    public func setNeedsDisplay(_ rect:CGRect) { setNeedsDisplay() }
     func layoutIfNeeded() {
         stOwner?.layout()
         layoutSubviews()
@@ -217,6 +261,9 @@ open class UIView: Hashable, STAssociated {
             let t = transform
             node["transform"] = [t.a,t.b,t.c,t.d,t.tx,t.ty]
         }
+        #if ST_GRAPHICS
+        if let png = stRasterized() { node["raster"] = png.base64EncodedString() }
+        #endif
         node["fill"] = backgroundColor?.rgba
         node["stroke"] = layer.borderColor?.rgba
         if let label = self as? UILabel, let text = label.text {
@@ -233,7 +280,7 @@ open class UIView: Hashable, STAssociated {
             node["weight"] = field.font.weight.rawValue
             node["alignment"] = field.textAlignment.rawValue
         }
-        if let image = self as? UIImageView, let name = image.image?.name {
+        if let image = self as? UIImageView, let name = image.image?.name, !name.isEmpty {
             node["tint"] = image.tintColor?.rgba
             node["asset"] = name
             node["mode"] = image.contentMode.rawValue
@@ -242,6 +289,9 @@ open class UIView: Hashable, STAssociated {
     }
 }
 
+#if ST_GRAPHICS
+public typealias UIFont = CTFont
+#else
 public struct UIFont: Equatable {
     public func isEqual(_ other: UIFont) -> Bool { self == other }
     enum Weight: String { case regular = "Regular", medium = "Medium", semibold = "SemiBold", bold = "Bold" }
@@ -252,12 +302,18 @@ public struct UIFont: Equatable {
     }
     static func boldSystemFont(ofSize size: CGFloat) -> UIFont { systemFont(ofSize: size, weight: .bold) }
 }
-public enum NSTextAlignment: String { case left, right, center, natural }
+#endif
+public enum NSTextAlignment: String { case left, right, center, natural, justified }
 #if os(Linux)
 public class NSParagraphStyle: NSObject {
     public fileprivate(set) var alignment: NSTextAlignment = .natural
+    public fileprivate(set) var headIndent: CGFloat = 0
 }
 public class NSMutableParagraphStyle: NSParagraphStyle {
+    public override var headIndent: CGFloat {
+        get { super.headIndent }
+        set { super.headIndent = newValue }
+    }
     public override var alignment: NSTextAlignment {
         get { super.alignment }
         set { super.alignment = newValue }
@@ -286,10 +342,12 @@ class UILabel: UIView {
     var font = UIFont.systemFont(ofSize: 17)
     var textAlignment = NSTextAlignment.left
 }
+#if !ST_GRAPHICS
 struct UIImage {
     let name: String
     init?(named: String) { name = named }
 }
+#endif
 class UIImageView: UIView {
     enum ContentMode: String { case scaleToFill, scaleAspectFit, scaleAspectFill }
     override init(frame: CGRect = .zero) { super.init(frame:frame); isUserInteractionEnabled = false }
@@ -424,7 +482,7 @@ open class UIButton: UIControl {
         precondition(state == .normal)
         title.textColor = value ?? .black
     }
-    override func layoutSubviews() { title.frame = bounds }
+    public override func layoutSubviews() { title.frame = bounds }
 }
 protocol UITextFieldDelegate: AnyObject {
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool

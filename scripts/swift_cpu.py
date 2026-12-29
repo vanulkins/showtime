@@ -1,21 +1,20 @@
 """Execute reviewed Swift sources with Foundation and a portable subset of view APIs."""
 
 import argparse
-import os
-import shutil
 import hashlib
 import json
-from pathlib import Path
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
-
-from media_io import save_json, sha256
-from repo_ui import Checkout
 import source_art
+from media_io import save_json, sha256
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
+from repo_ui import Checkout
 
 BRIDGE = Path(__file__).with_name("PortableViews.swift")
 
@@ -66,6 +65,21 @@ def lower_controls(program):
         program = re.sub(
             r"(?m)^([ \t]*)import Darwin[ \t]*$", r"\1import Glibc", program
         )
+        program = re.sub(r"(?m)^([ \t]*)@objc\s+(?=override\b)", r"\1", program)
+        program = re.sub(
+            r"\.enumerateSubstrings\(in:\s*(\w+),\s*options:\s*\.byWords\)",
+            r".stEnumerateWords(in: \1)",
+            program,
+        )
+        for cf, native in {
+            "CFAttributedString": "NSAttributedString",
+            "CFArray": "NSArray",
+            "CFDictionary": "NSDictionary",
+            "CFData": "Data",
+            "CFString": "String",
+        }.items():
+            program = re.sub(r"\bas\s+" + cf + r"\b", "as " + native, program)
+        program = re.sub(r"\[CFString\s*:", "[String:", program)
     program = re.sub(
         r"\bCADisplayLink\(target:\s*self,\s*selector:\s*#selector\(self\.(\w+)\)\)",
         r"CADisplayLink(handler: self.\1)",
@@ -83,7 +97,7 @@ def lower_controls(program):
     )
 
 
-def compile_modules(swift, folder, env, inputs, lower):
+def compile_modules(swift, folder, env, inputs, lower, graphics=False):
     """Build compatibility libraries and link unmerged project files on Linux."""
     if sys.platform != "linux":
         raise ValueError("The module linker requires Linux")
@@ -92,6 +106,22 @@ def compile_modules(swift, folder, env, inputs, lower):
     with (folder / "module.modulemap").open("a") as modules:
         modules.write('module Accelerate { header "Accelerate.h" export * }\n')
     flags = [swift, "--driver-mode=swiftc", "-j", "1", "-I", ".", "-L", "."]
+    framework_files = {name: [path] for name, path in SUPPORT.items()}
+    if graphics:
+        import graphics_cpu
+
+        flags.extend(graphics_cpu.build(folder, env))
+        env["ST_IMAGE_IO"] = str(BRIDGE.with_name("swift_images.py").resolve())
+        framework_files["CoreGraphics"].append(graphics_cpu.ROOT / "Canvas.swift")
+        for name in ("CoreText", "UniformTypeIdentifiers", "ImageIO"):
+            framework_files[name] = [graphics_cpu.ROOT / (name + ".swift")]
+    framework_files["UIKit"] = [BRIDGE]
+    if graphics:
+        framework_files["UIKit"].append(graphics_cpu.ROOT / "GraphicsUI.swift")
+        framework_files["AVFoundation"] = [graphics_cpu.ROOT / "AVFoundation.swift"]
+    framework_files["AsyncDisplayKit"] = [NODES]
+    if inputs.keys() & framework_files.keys():
+        raise ValueError("Project libraries cannot replace compatibility frameworks")
     gcc = Path.home() / ".local/opt/showtime-swift/gcc/usr"
     if gcc.is_dir():
         flags.extend(["-Xclang-linker", "--gcc-toolchain=" + str(gcc)])
@@ -103,17 +133,16 @@ def compile_modules(swift, folder, env, inputs, lower):
             env=env,
             capture_output=True,
             timeout=180,
+            check=False,
             text=True,
         )
         if process.returncode:
             raise ValueError(process.stderr[:3600] or "Swift linking failed")
 
     libs = ["-lSTNative"] if (folder / "libSTNative.so").exists() else []
-    for module, path in (
-        *SUPPORT.items(),
-        ("UIKit", BRIDGE),
-        ("AsyncDisplayKit", NODES),
-    ):
+    if graphics:
+        libs.append("-lSTGraphics")
+    for module, paths in framework_files.items():
         compile(
             "-D",
             "ST_SEPARATE_MODULES",
@@ -122,7 +151,7 @@ def compile_modules(swift, folder, env, inputs, lower):
             "-emit-library",
             "-module-name",
             module,
-            str(path.resolve()),
+            *(str(path.resolve()) for path in paths),
             *(
                 ["Objects.swift"]
                 if module == "UIKit" and (folder / "Objects.swift").exists()
@@ -174,6 +203,7 @@ def execute(
     lower=False,
     native=None,
     viewport=None,
+    graphics=False,
 ):
     if not (folder / "metrics.json").exists():
         save_json(
@@ -213,7 +243,7 @@ def execute(
     command = (
         [swift, str(script)]
         if module_inputs is None
-        else compile_modules(swift, folder, env, module_inputs, lower)
+        else compile_modules(swift, folder, env, module_inputs, lower, graphics)
     )
     result = subprocess.run(
         command,
@@ -221,6 +251,7 @@ def execute(
         env=env,
         capture_output=True,
         timeout=150,
+        check=False,
         text=True,
     )
     if result.returncode:
@@ -276,6 +307,10 @@ def draw(tree, scale, repo, assets, fonts, used):
                 ImageDraw.Draw(surface).rounded_rectangle(
                     shape, radius, fill=rgba(node["fill"])
                 )
+            if "raster" in node:
+                import graphics_cpu
+
+                surface.alpha_composite(graphics_cpu.unpack_raster(node, size))
             if "asset" in node:
                 path = assets[node["asset"]]
                 data = source_art.blob(repo, path)
@@ -406,6 +441,7 @@ def declarations(content):
             cwd=folder,
             capture_output=True,
             timeout=90,
+            check=False,
             text=True,
         )
     if result.returncode:
@@ -442,7 +478,9 @@ def harness(repo, spec, driver, modules=False):
         if not path.endswith(".swift") or not 1 <= start <= end <= len(lines):
             raise ValueError(f"Bad Swift range: {match[0]}")
         hashes[path] = repo.blobs[path][0]
-        fragments.append(dict(path=path, start=start, end=end, declaration=match[4]))
+        fragments.append(
+            {"path": path, "start": start, "end": end, "declaration": match[4]}
+        )
         return "\n".join(lines[start - 1 : end])
 
     body = re.sub(
@@ -465,14 +503,14 @@ def probe(repo, spec, driver, out):
         raise ValueError("Use a new report")
     save_json(
         out,
-        dict(
-            revision=repo.revision,
-            blobs=hashes,
-            fragments=fragments,
-            harness=sha256(driver),
-            result=result,
-            fidelity="Geometry probe only, review inputs and branch",
-        ),
+        {
+            "revision": repo.revision,
+            "blobs": hashes,
+            "fragments": fragments,
+            "harness": sha256(driver),
+            "result": result,
+            "fidelity": "Geometry probe only, review inputs and branch",
+        },
     )
 
 
@@ -488,11 +526,13 @@ def render(repo, spec, out, host=None, modules=False):
     ):
         raise ValueError("Use integer dimensions up to 6 MP")
     metadata = {}
-    if (spec.get("libraries") or spec.get("objectiveC")) and not (modules and host):
+    if (
+        spec.get("libraries") or spec.get("objectiveC") or spec.get("graphics")
+    ) and not (modules and host):
         raise ValueError("Project libraries require --host and --modules")
     if host:
         source, hashes, fragments = harness(repo, spec, host, modules)
-        metadata = dict(harness=sha256(host), fragments=fragments)
+        metadata = {"harness": sha256(host), "fragments": fragments}
         lines = []
     else:
         source, hashes = sources(repo, spec["sources"])
@@ -566,6 +606,20 @@ def render(repo, spec, out, host=None, modules=False):
                     inputs[module] = [repo.read(path) for path in files]
                 metadata["libraries"] = libraries
                 inputs["AppHost"] = [repo.read(path) for path in spec["sources"]]
+            graphics = False
+            if modules:
+                import graphics_cpu
+
+                graphics = spec.get("graphics", False) or graphics_cpu.required(
+                    program, inputs
+                )
+                if graphics:
+                    graphics_cpu.prepare_assets(repo, spec, folder, used, scale)
+                    metadata["graphics"] = graphics_cpu.fingerprints()
+                    metadata["imageWorker"] = sha256(
+                        BRIDGE.with_name("swift_images.py")
+                    )
+                    used["fallback:Inter"] = sha256(source_art.FONT)
             samples = execute(
                 program + emit("stSamples"),
                 folder,
@@ -575,6 +629,7 @@ def render(repo, spec, out, host=None, modules=False):
                 spec.get("lowerControls", False),
                 viewport=(w, h),
                 native=(repo, spec, hashes) if spec.get("objectiveC") else None,
+                graphics=graphics,
             )
             if spec.get("objectiveC"):
                 import objc_cpu
@@ -633,8 +688,8 @@ def render(repo, spec, out, host=None, modules=False):
         (folder / "output.json").unlink()
         from runtime_ui import stage_frames
 
-        observed = [dict(name=name, engine="swift-cpu") for name in roots]
-        route = dict(app=spec["app"], target="swift-cpu", states=observed)
+        observed = [{"name": name, "engine": "swift-cpu"} for name in roots]
+        route = {"app": spec["app"], "target": "swift-cpu", "states": observed}
         stage_frames(
             folder,
             out,
