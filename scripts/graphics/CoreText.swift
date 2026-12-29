@@ -38,6 +38,14 @@ private enum Faces {
 }
 
 public final class CTFont: Hashable, NSCopying {
+    public struct Width:RawRepresentable,Hashable {
+        public let rawValue:CGFloat
+        public init(rawValue:CGFloat) { self.rawValue=rawValue }
+        public static let standard=Self(rawValue:0)
+        public static let condensed=Self(rawValue: -0.5)
+        public static let compressed=Self(rawValue: -0.6)
+        public static let expanded=Self(rawValue:0.5)
+    }
     public enum Weight: String, CaseIterable {
         case ultraLight = "UltraLight", thin = "Thin", light = "Light", regular = "Regular"
         case medium = "Medium", semibold = "SemiBold", bold = "Bold", heavy = "Heavy", black = "Black"

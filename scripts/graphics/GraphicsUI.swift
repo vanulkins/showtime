@@ -244,6 +244,7 @@ public final class UIBezierPath {
 }
 
 extension UIView {
+    func stRasterized() -> Data? { stRasterized(layer.stPresentation()) }
     func stRasterized(_ layer:CALayer) -> Data? {
         let bounds=layer.bounds, alpha=layer.opacity, isHidden=layer.isHidden
         let scale = UIScreen.main.scale
@@ -318,7 +319,13 @@ public enum UIUserInterfaceStyle: Int { case unspecified, light, dark }
 public enum UIUserInterfaceIdiom: Int { case unspecified = -1, phone, pad, tv, carPlay, mac, vision }
 public enum UIUserInterfaceSizeClass: Int { case unspecified, compact, regular }
 public final class UITraitCollection {
-    public static let current = UITraitCollection()
+    public static var current = UITraitCollection()
+    public func performAsCurrent(_ body:()->Void) {
+        let previous=Self.current
+        Self.current=self
+        defer { Self.current=previous }
+        body()
+    }
     public var displayGamut: UIDisplayGamut = .SRGB
     public var displayScale: CGFloat { UIScreen.main.scale }
     public var userInterfaceStyle: UIUserInterfaceStyle
@@ -331,7 +338,7 @@ public final class UITraitCollection {
     }
 }
 public extension UIScreen { var traitCollection: UITraitCollection { .current } }
-public extension UIView { var traitCollection: UITraitCollection { .current } }
+
 
 public final class UIGraphicsImageRendererFormat {
     public enum Range { case unspecified, automatic, standard, extended }
@@ -369,4 +376,21 @@ public final class UIGraphicsImageRenderer {
     public func pngData(actions:(UIGraphicsImageRendererContext)->Void) -> Data {
         image(actions:actions).pngData()!
     }
+}
+
+public enum NSLineBreakMode:Int {
+    case byWordWrapping,byCharWrapping,byClipping,byTruncatingHead,byTruncatingTail,byTruncatingMiddle
+}
+public enum UIAccessibilityScrollDirection:Int { case right=1,left,up,down,next,previous }
+open class UIAccessibilityCustomAction:NSObject {
+    public var name:String
+    private let handler:(UIAccessibilityCustomAction)->Bool
+    public init(name:String,actionHandler:@escaping (UIAccessibilityCustomAction)->Bool) {
+        self.name=name; handler=actionHandler
+    }
+    public convenience init(name:String,target:Any?,selector:Selector) {
+        let st=STTarget(target,selector)
+        self.init(name:name) { action in st.action.send(to:st.target,sender:action) }
+    }
+    @discardableResult public func perform()->Bool { handler(self) }
 }

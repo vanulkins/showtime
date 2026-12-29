@@ -31,6 +31,7 @@ def build(destination):
     sources.extend(path.relative_to(ROOT) for path in sorted((ROOT / "tests").glob("test_*.py")))
     sources.extend(path.relative_to(ROOT) for path in sorted((ROOT / "scripts/objc").rglob("*")) if path.is_file() and path.suffix in (".h", ".m", ".swift"))
     sources.extend(path.relative_to(ROOT) for path in sorted((ROOT / "scripts/graphics").glob("*")) if path.is_file() and path.suffix in (".h", ".c", ".swift"))
+    sources.extend(path.relative_to(ROOT) for path in sorted((ROOT / "scripts/swift").glob("*.swift")))
     for path in sources:
         target = destination / path
         target.parent.mkdir(parents=True, exist_ok=True)

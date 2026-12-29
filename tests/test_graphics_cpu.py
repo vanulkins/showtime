@@ -140,6 +140,59 @@ mask.backgroundColor=UIColor.black.cgColor
 gradient.mask=mask
 parent.layer.addSublayer(gradient)
 stSample("end",parent)
+final class ListenerTest:NSObject,UIScrollViewDelegate {
+    private(set) var marks=[String]()
+    @objc func drag(_ gesture:UIPanGestureRecognizer) {
+        if gesture.state == .ended { marks.append("drag") }
+    }
+    @objc private func after(_ timer:Timer) { marks.append("timer") }
+    @objc func down(_ sender:ASControlNode) { marks.append(sender.isHighlighted ? "down" : "not highlighted") }
+    @objc func finish(_ sender:ASControlNode) { marks.append(sender.isHighlighted ? "wrong" : "up") }
+    func scrollViewWillBeginDragging(_ scrollView:UIScrollView) { marks.append("start") }
+    func scrollViewDidEndDecelerating(_ scrollView:UIScrollView) { marks.append("stop") }
+    func run() {
+        let control=ASControlNode()
+        // Литерал и комментарий с #selector(self.finish(_:)) должны остаться неизменными.
+        let example="@objc #selector(self.finish(_:))"
+        precondition(example.hasPrefix("@objc #selector"))
+        control.frame=CGRect(x:0,y:0,width:40,height:30)
+        control.addTarget(self,action:#selector(self.down(_:)),forControlEvents:.touchDown)
+        control.addTarget(self,
+                          action: #selector(self.finish(_:)),
+                          forControlEvents:.touchUpInside)
+        precondition(control.view.stBeginTouch(CGPoint(x:8,y:4)) && control.isTracking)
+        precondition(control.view.stEndTouch() && !control.isTracking)
+        let scroll=UIScrollView(frame:UIScreen.main.bounds)
+        scroll.contentSize=CGSize(width:140,height:380)
+        scroll.delegate=self
+        scroll.panGestureRecognizer.addTarget(self,action:#selector(self.drag(_:)))
+        precondition(scroll.stBeginTouch(CGPoint(x:40,y:95)))
+        STClock.advance()
+        scroll.stMoveTouch(CGPoint(x:40,y:65))
+        precondition(scroll.contentOffset.y==30)
+        STClock.advance()
+        scroll.stMoveTouch(CGPoint(x:40,y:50))
+        precondition(scroll.stEndTouch() && scroll.isDecelerating)
+        let timer=Timer(timeInterval:0.1,target:self,selector:#selector(self.after(_:)),userInfo:nil,repeats:false)
+        RunLoop.current.add(timer,forMode:.common)
+        for _ in 0..<120 { STClock.advance() }
+        precondition(scroll.contentOffset.y==280 && !timer.isValid)
+        precondition(marks==["down","up","start","drag","timer","stop"])
+    }
+}
+ListenerTest().run()
+let root=UIViewController()
+let nav=UINavigationController(rootViewController:root)
+let window=UIWindow(frame:UIScreen.main.bounds)
+window.rootViewController=nav
+window.makeKeyAndVisible()
+precondition(root.view.window === window)
+let next=UIViewController()
+nav.pushViewController(next,animated:true)
+for _ in 0..<24 { STClock.advance() }
+precondition(nav.topViewController===next && root.view.superview==nil)
+precondition(nav.popViewController(animated:false)===next)
+precondition(root.view.window === window && next.parent==nil)
 """
 
 ROOT = Path(
@@ -214,6 +267,7 @@ class GraphicsTests(unittest.TestCase):
                 repo,
                 {
                     "app": "Typography",
+                    "lowerControls": True,
                     "repository": url,
                     "sources": ["Typeset.swift"],
                     "viewport": [140, 100],

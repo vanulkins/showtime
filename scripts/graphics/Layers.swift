@@ -219,6 +219,9 @@ open class CALayer:NSObject, STAssociated {
         shadowColor=a.shadowColor; shadowPath=a.shadowPath; mask=a.mask; customValues=a.customValues
         children=a.children; speed=a.speed; beginTime=a.beginTime; timeOffset=a.timeOffset
     }
+    public class func instancesRespond(to selector:Selector) -> Bool {
+        ["setCornerRadius:","setCornerCurve:","setBounds:","setPosition:","setTransform:","setContents:","setOpacity:","setMask:"].contains(selector.name)
+    }
     open func action(forKey event:String) -> CAAction? {
         delegate?.action(for:self,forKey:event) ?? actions?[event]
     }
@@ -262,6 +265,7 @@ open class CALayer:NSObject, STAssociated {
         if dirtyLayout { dirtyLayout=false; layoutSublayers() }
         for child in children { child.layoutIfNeeded() }
     }
+    open func needsDisplay() -> Bool { dirtyDisplay }
     open func setNeedsDisplay() { dirtyDisplay=true }
     open func setNeedsDisplay(_ rect:CGRect) { dirtyDisplay=true }
     open func display() { delegate?.display(self) }

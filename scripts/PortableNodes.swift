@@ -5,23 +5,73 @@
 #if ST_GRAPHICS
 public typealias _ASDisplayLayer = CALayer
 #endif
-open class ASDisplayNode: STBackingNode {
+open class ASDisplayNode: STBackingNode, Hashable, STAssociated {
+    public let stAssociations=STAssociations()
+    public static func ==(a:ASDisplayNode,b:ASDisplayNode) -> Bool { a === b }
+    public func hash(into hasher:inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
     private var backing: UIView?
     private var make: () -> UIView = { UIView() }
     private var children: [ASDisplayNode] = []
     private(set) weak var supernode: ASDisplayNode?
     var subnodes: [ASDisplayNode]? { children.isEmpty ? nil : children }
     public init() {}
-    init(viewBlock: @escaping () -> UIView) { make = viewBlock }
+    public init(viewBlock: @escaping () -> UIView) { make = viewBlock }
     #if ST_GRAPHICS
     public var contents: Any? { get { layer.contents } set { layer.contents = newValue } }
     public var contentsScale: CGFloat { get { layer.contentsScale } set { layer.contentsScale = newValue } }
-    public var isOpaque = false
+    open var isOpaque = false
+    public var hitTestSlop = UIEdgeInsets.zero
+    public var displaysAsynchronously=true
+    public var isLayerBacked=false
+    public var displaySuspended=false
+    public var isInHierarchy:Bool { view.superview != nil }
+    public var transform:CATransform3D { get { layer.transform } set { layer.transform=newValue } }
+    public var sublayerTransform:CATransform3D { get { layer.sublayerTransform } set { layer.sublayerTransform=newValue } }
+    public var anchorPoint:CGPoint { get { layer.anchorPoint } set { layer.anchorPoint=newValue } }
+    public var zPosition:CGFloat { get { layer.zPosition } set { layer.zPosition=newValue } }
+    public var borderWidth:CGFloat { get { layer.borderWidth } set { layer.borderWidth=newValue } }
+    public var borderColor:CGColor? { get { layer.borderColor } set { layer.borderColor=newValue } }
+    public var shadowColor:CGColor? { get { layer.shadowColor } set { layer.shadowColor=newValue } }
+    public var shadowOpacity:Float { get { layer.shadowOpacity } set { layer.shadowOpacity=newValue } }
+    public var shadowRadius:CGFloat { get { layer.shadowRadius } set { layer.shadowRadius=newValue } }
+    public var shadowOffset:CGSize { get { layer.shadowOffset } set { layer.shadowOffset=newValue } }
+    open func didEnterHierarchy() {}
+    open func didExitHierarchy() {}
+    public func stHierarchy(_ entered:Bool) {
+        if entered { didEnterHierarchy() } else { didExitHierarchy() }
+        for child in children { child.stHierarchy(entered) }
+    }
+    open func clearContents() { layer.contents=nil }
+    open func recursivelyClearContents() { clearContents(); for child in children { child.recursivelyClearContents() } }
+    open func point(inside p:CGPoint,with event:UIEvent?) -> Bool { bounds.inset(by:hitTestSlop).contains(p) }
+    open func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool { true }
+    open func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {}
+    open func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent?) {}
+    open func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent?) {}
+    open func touchesCancelled(_ touches:Set<UITouch>?,with event:UIEvent?) {}
+    open func accessibilityPerformEscape()->Bool { false }
+    public func setLayerBlock(_ make:@escaping () -> CALayer) {
+        setViewBlock {
+            let v=UIView()
+            v.layer=make()
+            v.layer.stView=v
+            return v
+        }
+    }
+    public convenience init(layerBlock:@escaping () -> CALayer) {
+        self.init()
+        setLayerBlock(layerBlock)
+    }
+    public func convert(_ point:CGPoint,to node:ASDisplayNode?) -> CGPoint { view.convert(point,to:node?.view) }
+    public func convert(_ point:CGPoint,from node:ASDisplayNode?) -> CGPoint { view.convert(point,from:node?.view) }
     public var isAccessibilityElement = false
+    public var accessibilityUsesViewElements=false
+    public var isAccessibilityContainer=false
+    open func accessibilityScroll(_ direction:UIAccessibilityScrollDirection) -> Bool { false }
     public var accessibilityLabel: String?
     public var accessibilityHint: String?
     public var accessibilityValue: String?
-    public var accessibilityTraits: UIAccessibilityTraits = []
+    open var accessibilityTraits: UIAccessibilityTraits = []
     open func accessibilityActivate() -> Bool { false }
     open func accessibilityIncrement() {}
     open func accessibilityDecrement() {}
@@ -44,6 +94,7 @@ open class ASDisplayNode: STBackingNode {
     open func drawParameters(forAsyncLayer layer: _ASDisplayLayer) -> NSObjectProtocol? { nil }
     open class func draw(_ bounds: CGRect, withParameters parameters: Any?, isCancelled: () -> Bool, isRasterizing: Bool) {}
     public func stDraw(_ bounds:CGRect) {
+        guard !displaySuspended else { return }
         let parameters = drawParameters(forAsyncLayer:layer)
         type(of:self).draw(bounds,withParameters:parameters,isCancelled:{ false },isRasterizing:false)
     }
@@ -72,11 +123,11 @@ open class ASDisplayNode: STBackingNode {
     open func layout() {}
     open func calculateSizeThatFits(_ constrainedSize: CGSize) -> CGSize { view.sizeThatFits(constrainedSize) }
     open func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { view.stHit(point,event) }
-    func addSubnode(_ node: ASDisplayNode) {
+    public func addSubnode(_ node: ASDisplayNode) {
         node.removeFromSupernode()
         insertSubnode(node, at:UInt(children.count))
     }
-    func insertSubnode(_ node: ASDisplayNode, at index: UInt) {
+    public func insertSubnode(_ node: ASDisplayNode, at index: UInt) {
         var ancestor: ASDisplayNode? = self
         while let a = ancestor { precondition(a !== node); ancestor = a.supernode }
         node.removeFromSupernode()
@@ -84,7 +135,22 @@ open class ASDisplayNode: STBackingNode {
         node.supernode = self
         view.insertSubview(node.view,at:Int(index))
     }
-    func removeFromSupernode() {
+    public func insertSubnode(_ node:ASDisplayNode,belowSubnode sibling:ASDisplayNode) {
+        node.removeFromSupernode()
+        guard let i=children.firstIndex(where:{ $0 === sibling }) else { return }
+        insertSubnode(node,at:UInt(i))
+    }
+    public func insertSubnode(_ node:ASDisplayNode,aboveSubnode sibling:ASDisplayNode) {
+        node.removeFromSupernode()
+        guard let i=children.firstIndex(where:{ $0 === sibling }) else { return }
+        insertSubnode(node,at:UInt(i+1))
+    }
+    public func replaceSubnode(_ old:ASDisplayNode,with new:ASDisplayNode) {
+        guard let i=children.firstIndex(where:{ $0 === old }) else { return }
+        old.removeFromSupernode()
+        insertSubnode(new,at:UInt(i))
+    }
+    public func removeFromSupernode() {
         supernode?.children.removeAll { $0 === self }
         supernode = nil
         backing?.removeFromSuperview()
@@ -106,6 +172,7 @@ class ASScrollNode: ASDisplayNode {
 }
 
 public extension UIView {
+    var asyncdisplaykit_node:ASDisplayNode? { stOwner as? ASDisplayNode }
     func addSubnode(_ node: ASDisplayNode) {
         node.removeFromSupernode()
         addSubview(node.view)

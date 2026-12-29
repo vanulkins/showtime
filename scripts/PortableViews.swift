@@ -109,15 +109,59 @@ protocol STBackingNode: AnyObject {
     var view: UIView { get }
     func layout()
     #if ST_GRAPHICS
+    func point(inside point:CGPoint,with event:UIEvent?) -> Bool
+    func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?)
+    func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent?)
+    func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent?)
+    func touchesCancelled(_ touches:Set<UITouch>?,with event:UIEvent?)
+    func stHierarchy(_ entered:Bool)
     func stDraw(_ bounds:CGRect)
     #endif
     func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView?
 }
-public class UIEvent {}
-open class UIView: Hashable, STAssociated {
+public class UIEvent {
+    #if ST_GRAPHICS
+    public var buttonMask:UIEventButtonMask=[]
+    public enum EventSubtype:Int { case none,motionShake }
+    #endif
+    public var timestamp:TimeInterval { CACurrentMediaTime() }
+    public internal(set) var allTouches:Set<UITouch>?
+    public init() {}
+}
+open class UIResponder:NSObject {
+    open var next:UIResponder? { nil }
+    open var canBecomeFirstResponder:Bool { false }
+    open var canResignFirstResponder:Bool { true }
+    private static weak var current:UIResponder?
+    open var isFirstResponder:Bool { UIResponder.current === self }
+    @discardableResult open func becomeFirstResponder()->Bool {
+        guard canBecomeFirstResponder else { return false }
+        if let old=UIResponder.current, !old.resignFirstResponder() { return false }
+        UIResponder.current=self
+        return true
+    }
+    @discardableResult open func resignFirstResponder()->Bool {
+        guard canResignFirstResponder else { return false }
+        if isFirstResponder { UIResponder.current=nil }
+        return true
+    }
+    open func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {}
+    open func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent?) {}
+    open func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent?) {}
+    open func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent?) {}
+    open func accessibilityActivate()->Bool { false }
+    open func accessibilityPerformEscape()->Bool { false }
+    #if ST_SEPARATE_MODULES
+    open func canPerformAction(_ action:Selector,withSender sender:Any?) -> Bool { false }
+    open func target(forAction action:Selector,withSender sender:Any?) -> Any? {
+        if canPerformAction(action,withSender:sender) { return self }
+        return next?.target(forAction:action,withSender:sender)
+    }
+    #endif
+}
+open class UIView: UIResponder, STAssociated {
     public let stAssociations = STAssociations()
-    public static func ==(a: UIView,b: UIView) -> Bool { a === b }
-    public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+    open override var next:UIResponder? { superview }
     #if ST_GRAPHICS
     open var transform:CGAffineTransform {
         get { layer.affineTransform() }
@@ -143,12 +187,12 @@ open class UIView: Hashable, STAssociated {
     var layer = CALayer()
     #endif
     weak var stOwner: STBackingNode?
-    private func toWindow(_ p: CGPoint) -> CGPoint {
+    func toWindow(_ p: CGPoint) -> CGPoint {
         let local = CGPoint(x:p.x-bounds.midX,y:p.y-bounds.midY).applying(transform)
         let next = CGPoint(x:local.x+center.x,y:local.y+center.y)
         return superview?.toWindow(next) ?? next
     }
-    private func fromWindow(_ p: CGPoint) -> CGPoint {
+    func fromWindow(_ p: CGPoint) -> CGPoint {
         let parent = superview?.fromWindow(p) ?? p
         let local = CGPoint(x:parent.x-center.x,y:parent.y-center.y).applying(transform.inverted())
         return CGPoint(x:local.x+bounds.midX,y:local.y+bounds.midY)
@@ -160,8 +204,13 @@ open class UIView: Hashable, STAssociated {
     func convert(_ point: CGPoint, from other: UIView?) -> CGPoint {
         fromWindow(other?.toWindow(point) ?? point)
     }
-    func point(inside p: CGPoint, with event: UIEvent?) -> Bool { bounds.contains(p) }
-    func hitTest(_ p: CGPoint, with event: UIEvent?) -> UIView? {
+    open func point(inside p: CGPoint, with event: UIEvent?) -> Bool {
+        #if ST_GRAPHICS
+        if let owner=stOwner { return owner.point(inside:p,with:event) }
+        #endif
+        return bounds.contains(p)
+    }
+    open func hitTest(_ p: CGPoint, with event: UIEvent?) -> UIView? {
         if let node = stOwner { return node.hitTest(p, with:event) }
         return stHit(p, event)
     }
@@ -172,7 +221,18 @@ open class UIView: Hashable, STAssociated {
         }
         return self
     }
-    private var gestures: [UIGestureRecognizer] = []
+    var gestures: [UIGestureRecognizer] = []
+    public var gestureRecognizers:[UIGestureRecognizer]? {
+        get { gestures.isEmpty ? nil : gestures }
+        set {
+            for g in gestures { removeGestureRecognizer(g) }
+            for g in newValue ?? [] { addGestureRecognizer(g) }
+        }
+    }
+    open func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool { true }
+    open func didMoveToWindow() {}
+    open func didMoveToSuperview() {}
+    open func willMove(toSuperview newSuperview:UIView?) {}
     public func addGestureRecognizer(_ gesture: UIGestureRecognizer) {
         gesture.view?.removeGestureRecognizer(gesture)
         gestures.append(gesture)
@@ -183,6 +243,30 @@ open class UIView: Hashable, STAssociated {
         if gesture.view === self { gesture.view = nil }
     }
     @discardableResult public func stTap(_ point: CGPoint) -> Bool { stTouchPath([point]) }
+    #if ST_GRAPHICS
+    private var pendingTouch:STTouchSequence?
+    @discardableResult public func stBeginTouch(_ point:CGPoint) -> Bool {
+        if pendingTouch != nil { stCancelTouch() }
+        pendingTouch=STTouchSequence(root:self,point:point)
+        return pendingTouch != nil
+    }
+    public func stMoveTouch(_ point:CGPoint) { pendingTouch?.move(to:point) }
+    @discardableResult public func stEndTouch() -> Bool {
+        let sequence=pendingTouch
+        pendingTouch=nil
+        return sequence?.finish(cancelled:false) ?? false
+    }
+    public func stCancelTouch() {
+        let sequence=pendingTouch
+        pendingTouch=nil
+        _=sequence?.finish(cancelled:true)
+    }
+    @discardableResult public func stTouchPath(_ points:[CGPoint]) -> Bool {
+        guard let first=points.first, stBeginTouch(first) else { return false }
+        for p in points.dropFirst() { stMoveTouch(p) }
+        return stEndTouch()
+    }
+    #else
     @discardableResult public func stTouchPath(_ points: [CGPoint]) -> Bool {
         let event = UIEvent()
         guard let first = points.first, let hit = hitTest(first,with:event) else { return false }
@@ -211,7 +295,8 @@ open class UIView: Hashable, STAssociated {
         }
         return !recognized.isEmpty
     }
-    func sizeThatFits(_ size: CGSize) -> CGSize { bounds.size }
+    #endif
+    open func sizeThatFits(_ size: CGSize) -> CGSize { bounds.size }
     func sizeToFit() { frame.size = sizeThatFits(CGSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude)) }
     #if ST_GRAPHICS
     var backgroundColor: UIColor? {
@@ -239,9 +324,10 @@ open class UIView: Hashable, STAssociated {
     var tag = 0
     private(set) var subviews: [UIView] = []
     private(set) weak var superview: UIView?
-    public convenience init() { self.init(frame:.zero) }
+    public override convenience init() { self.init(frame:.zero) }
     public init(frame: CGRect = .zero) {
         #if ST_GRAPHICS
+        super.init()
         let type:AnyClass=Self.layerClass
         if type == CAShapeLayer.self { layer=CAShapeLayer() }
         if type == CAGradientLayer.self { layer=CAGradientLayer() }
@@ -253,19 +339,29 @@ open class UIView: Hashable, STAssociated {
     public required init?(coder: NSCoder) { fatalError("Storyboard loading is not supported") }
     open func removeFromSuperview() {
         #if ST_GRAPHICS
-        layer.removeFromSuperlayer()
+        if superview != nil {
+            willMove(toSuperview:nil)
+            stOwner?.stHierarchy(false)
+            layer.removeFromSuperlayer()
+        }
         #endif
         superview?.subviews.removeAll { $0 === self }
         superview = nil
+        didMoveToSuperview()
     }
     func insertSubview(_ child: UIView, at index: Int) {
         child.removeFromSuperview()
+        child.willMove(toSuperview:self)
         child.superview = self
         #if ST_GRAPHICS
         if index < subviews.count { layer.insertSublayer(child.layer,below:subviews[index].layer) }
         else { layer.addSublayer(child.layer) }
         #endif
         subviews.insert(child, at: index)
+        child.didMoveToSuperview()
+        #if ST_GRAPHICS
+        child.stOwner?.stHierarchy(true)
+        #endif
     }
     func addSubview(_ child: UIView) {
         child.removeFromSuperview()
@@ -273,6 +369,53 @@ open class UIView: Hashable, STAssociated {
     }
     open func layoutSubviews() {}
     open var accessibilityElements: [Any]? = nil
+    #if ST_GRAPHICS
+    public struct AutoresizingMask:OptionSet {
+        public let rawValue:UInt
+        public init(rawValue:UInt) { self.rawValue=rawValue }
+        public static let flexibleLeftMargin=Self(rawValue:1)
+        public static let flexibleWidth=Self(rawValue:2)
+        public static let flexibleRightMargin=Self(rawValue:4)
+        public static let flexibleTopMargin=Self(rawValue:8)
+        public static let flexibleHeight=Self(rawValue:16)
+        public static let flexibleBottomMargin=Self(rawValue:32)
+    }
+    open var autoresizingMask:AutoresizingMask=[]
+    open var translatesAutoresizingMaskIntoConstraints=true
+    open var autoresizesSubviews=true
+    public var window:UIWindow? { self as? UIWindow ?? superview?.window }
+    public var traitCollection:UITraitCollection { UITraitCollection.current }
+    public var safeAreaInsets:UIEdgeInsets = .zero
+    public var overrideUserInterfaceStyle:UIUserInterfaceStyle = .unspecified
+    public var layoutMargins:UIEdgeInsets = .zero
+    public var mask:UIView? { didSet { layer.mask=mask?.layer } }
+    public func bringSubviewToFront(_ view:UIView) {
+        guard let i=subviews.firstIndex(of:view) else { return }
+        subviews.remove(at:i); subviews.append(view)
+        layer.addSublayer(view.layer)
+    }
+    public func sendSubviewToBack(_ view:UIView) {
+        guard let i=subviews.firstIndex(of:view) else { return }
+        subviews.remove(at:i); subviews.insert(view,at:0)
+        layer.insertSublayer(view.layer,at:0)
+    }
+    public func insertSubview(_ child:UIView,belowSubview other:UIView) {
+        child.removeFromSuperview()
+        insertSubview(child,at:subviews.firstIndex(of:other) ?? 0)
+    }
+    public func insertSubview(_ child:UIView,aboveSubview other:UIView) {
+        child.removeFromSuperview()
+        insertSubview(child,at:subviews.firstIndex(of:other).map { $0+1 } ?? subviews.count)
+    }
+    public func isDescendant(of view:UIView) -> Bool { self===view || superview?.isDescendant(of:view)==true }
+    @discardableResult public func endEditing(_ force:Bool)->Bool {
+        if isFirstResponder { return resignFirstResponder() }
+        return subviews.contains { $0.endEditing(force) }
+    }
+    open var accessibilityCustomActions:[UIAccessibilityCustomAction]?
+    open var accessibilityTraits:UIAccessibilityTraits=[]
+    open func accessibilityScroll(_ direction:UIAccessibilityScrollDirection) -> Bool { false }
+    #endif
     public var isOpaque = false
     public var isAccessibilityElement = false
     public var accessibilityLabel: String?
@@ -415,6 +558,7 @@ class UIImageView: UIView {
     convenience init(image: UIImage?) { self.init(frame: .zero); self.image = image }
 }
 
+#if !ST_GRAPHICS
 class UIViewController {
     var view = UIView()
     func loadView() {}
@@ -422,14 +566,21 @@ class UIViewController {
     func viewWillLayoutSubviews() {}
     func viewDidLayoutSubviews() {}
 }
+#endif
 
 func stRender(_ root: Any, width: CGFloat, height: CGFloat) -> [String:Any] {
     if let node = root as? STBackingNode { return stRender(node.view,width:width,height:height) }
     let controller = root as? UIViewController
+    #if ST_GRAPHICS
+    controller?.loadViewIfNeeded()
+    #else
     controller?.loadView()
+    #endif
     guard let v = controller?.view ?? (root as? UIView) else { fatalError("Expected view or controller") }
     v.frame = CGRect(x: 0, y: 0, width: width, height: height)
+    #if !ST_GRAPHICS
     controller?.viewDidLoad()
+    #endif
     controller?.viewWillLayoutSubviews()
     v.layoutIfNeeded()
     controller?.viewDidLayoutSubviews()
@@ -438,7 +589,16 @@ func stRender(_ root: Any, width: CGFloat, height: CGFloat) -> [String:Any] {
 
 // Controls dispatch closures synchronously on the Swift driver's thread.
 public class UITouch: NSObject {
-    fileprivate var windowPoint = CGPoint.zero
+    var windowPoint = CGPoint.zero
+    var previousPoint = CGPoint.zero
+    public internal(set) weak var view:UIView?
+    public internal(set) var timestamp:TimeInterval = CACurrentMediaTime()
+    public internal(set) var tapCount=1
+    public enum Phase { case began, moved, stationary, ended, cancelled }
+    public internal(set) var phase:Phase = .began
+    public func previousLocation(in view:UIView?) -> CGPoint {
+        view?.convert(previousPoint,from:nil) ?? previousPoint
+    }
     public func location(in view: UIView?) -> CGPoint {
         view?.convert(windowPoint, from:nil) ?? windowPoint
     }
@@ -450,10 +610,33 @@ open class UIGestureRecognizer {
     public fileprivate(set) weak var view: UIView?
     public var isEnabled = true
     public var cancelsTouchesInView = true
+    #if ST_SEPARATE_MODULES
+    var targets=[STTarget]()
+    public init(target:Any?,action:Selector?) {
+        if let action { targets=[STTarget(target,action)] }
+    }
+    #endif
+    #if ST_GRAPHICS
+    public weak var delegate:UIGestureRecognizerDelegate?
+    var stLocation=CGPoint.zero
+    var stCount=0
+    open func location(in other:UIView?) -> CGPoint { other?.convert(stLocation,from:nil) ?? stLocation }
+    public var numberOfTouches:Int { stCount }
+    public func location(ofTouch index:Int,in other:UIView?)->CGPoint { location(in:other) }
+    open func canPrevent(_ other:UIGestureRecognizer)->Bool { true }
+    open func canBePrevented(by other:UIGestureRecognizer)->Bool { true }
+    public var delaysTouchesBegan=false
+    public var delaysTouchesEnded=true
+    #endif
     public var stHandler: ((UIGestureRecognizer) -> Void)?
     public var state: State = .possible {
         didSet {
-            if state == .ended || state == .began || state == .changed { stHandler?(self) }
+            if state == .ended || state == .began || state == .changed || state == .cancelled {
+                stHandler?(self)
+                #if ST_SEPARATE_MODULES
+                for target in targets { target.send(self) }
+                #endif
+            }
         }
     }
     public init() {}
@@ -478,33 +661,61 @@ open class UITapGestureRecognizer: UIGestureRecognizer {
 }
 open class UIControl: UIView {
     open func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { isEnabled }
+    open func continueTracking(_ touch:UITouch,with event:UIEvent?) -> Bool { isEnabled }
     open func endTracking(_ touch: UITouch?, with event: UIEvent?) {}
     open func cancelTracking(with event: UIEvent?) {}
-    open func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { cancelTracking(with:event) }
-    struct Event: OptionSet {
-        let rawValue: Int
-        static let touchDown = Event(rawValue:1)
-        static let touchUpInside = Event(rawValue:64)
-        static let valueChanged = Event(rawValue:4096)
-        static let editingChanged = Event(rawValue:131072)
-        static let primaryActionTriggered = Event(rawValue:8192)
+    open override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { cancelTracking(with:event) }
+    public struct Event: OptionSet {
+        public let rawValue: Int
+        public init(rawValue:Int) { self.rawValue=rawValue }
+        public static let touchDown = Event(rawValue:1)
+        public static let touchDownRepeat = Event(rawValue:2)
+        public static let touchDragInside = Event(rawValue:4)
+        public static let touchDragOutside = Event(rawValue:8)
+        public static let touchDragEnter = Event(rawValue:16)
+        public static let touchDragExit = Event(rawValue:32)
+        public static let touchUpOutside = Event(rawValue:128)
+        public static let touchCancel = Event(rawValue:256)
+        public static let allEvents = Event(rawValue:0xffffffff)
+        public static let allTouchEvents = Event(rawValue:0xfff)
+        public static let touchUpInside = Event(rawValue:64)
+        public static let valueChanged = Event(rawValue:4096)
+        public static let editingChanged = Event(rawValue:131072)
+        public static let primaryActionTriggered = Event(rawValue:8192)
     }
-    struct State: OptionSet {
-        let rawValue: Int
-        static let normal = State([])
-        static let highlighted = State(rawValue:1)
-        static let disabled = State(rawValue:2)
-        static let selected = State(rawValue:4)
+    public struct State: OptionSet {
+        public let rawValue: Int
+        public init(rawValue:Int) { self.rawValue=rawValue }
+        public static let normal = State([])
+        public static let highlighted = State(rawValue:1)
+        public static let disabled = State(rawValue:2)
+        public static let selected = State(rawValue:4)
     }
     private var handlers: [(Event, () -> Void)] = []
-    var isEnabled = true
-    var isSelected = false
-    var isHighlighted = false
+    #if ST_SEPARATE_MODULES
+    private var targets=[(Event,STTarget)]()
+    public func addTarget(_ target:Any?,action:Selector,for events:Event) {
+        removeTarget(target,action:action,for:events)
+        targets.append((events,STTarget(target,action)))
+    }
+    public func removeTarget(_ target:Any?,action:Selector?,for events:Event) {
+        targets=targets.compactMap { flags,item in
+            let rest=item.matches(target,action) ? flags.subtracting(events) : flags
+            return rest.isEmpty ? nil : (rest,item)
+        }
+    }
+    #endif
+    open var isEnabled = true
+    open var isSelected = false
+    open var isHighlighted = false
     func addAction(_ action: UIAction, for events: Event) {
         handlers.append((events, { action.invoke() }))
     }
-    func sendActions(for events: Event) {
+    public func sendActions(for events: Event) {
         for (flags, body) in handlers where !flags.intersection(events).isEmpty { body() }
+        #if ST_SEPARATE_MODULES
+        for (flags,target) in targets where !flags.intersection(events).isEmpty { target.send(self,event:UIEvent()) }
+        #endif
     }
     func stActivate(_ touch: UITouch = UITouch()) -> Bool {
         guard isEnabled, beginTracking(touch,with:nil) else { return false }
@@ -547,7 +758,17 @@ protocol UITextFieldDelegate: AnyObject {
 extension UITextFieldDelegate {
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool { true }
 }
-class UITextField: UIControl {
+open class UITextField: UIControl {
+    open override var canBecomeFirstResponder:Bool { isEnabled }
+    open func textRect(forBounds bounds:CGRect)->CGRect { bounds }
+    open func editingRect(forBounds bounds:CGRect)->CGRect { textRect(forBounds:bounds) }
+    open func placeholderRect(forBounds bounds:CGRect)->CGRect { textRect(forBounds:bounds) }
+    #if ST_GRAPHICS
+    public var keyboardAppearance:UIKeyboardAppearance = .default
+    public var keyboardType:UIKeyboardType = .default
+    public var returnKeyType:UIReturnKeyType = .default
+    public func reloadInputViews() { setNeedsLayout() }
+    #endif
     weak var delegate: UITextFieldDelegate?
     var text: String? = ""
     var placeholder: String?
@@ -568,6 +789,7 @@ class UITextField: UIControl {
         sendActions(for:.editingChanged)
     }
 }
+#if !ST_GRAPHICS
 class UIScrollView: UIView {
     override init(frame: CGRect = .zero) { super.init(frame:frame); clipsToBounds = true }
     required init?(coder:NSCoder) { fatalError() }
@@ -578,6 +800,8 @@ class UIScrollView: UIView {
     }
     func setContentOffset(_ p: CGPoint, animated: Bool) { contentOffset = p }
 }
+
+#endif
 
 // Lazily start one FreeType worker, reused across all layouts and time samples.
 private final class STMetrics {
@@ -627,6 +851,13 @@ func stSample(_ name: String, _ node: STBackingNode) { stSample(name,node.view) 
 public final class UIApplication {
     public enum State { case active, inactive, background }
     public static let shared = UIApplication()
+    #if ST_GRAPHICS
+    public internal(set) weak var keyWindow:UIWindow?
+    public var windows:[UIWindow] { keyWindow.map { [$0] } ?? [] }
+    public var connectedScenes:Set<UIScene> { Set(windows.compactMap { $0.windowScene }) }
+    public var statusBarOrientation:UIInterfaceOrientation { keyWindow?.windowScene?.interfaceOrientation ?? .portrait }
+    public var statusBarFrame:CGRect { CGRect(x:0,y:0,width:UIScreen.main.bounds.width,height:keyWindow?.safeAreaInsets.top ?? 0) }
+    #endif
     public static let willEnterForegroundNotification = Notification.Name("UIApplicationWillEnterForegroundNotification")
     public static let didEnterBackgroundNotification = Notification.Name("UIApplicationDidEnterBackgroundNotification")
     public var applicationState: State = .active {
@@ -655,6 +886,9 @@ public enum STClock {
     public static func advance() {
         frame += 1
         STFeedback.advance(to: Double(frame) / 60)
+        #if ST_SEPARATE_MODULES
+        stAdvanceTimers()
+        #endif
         for link in links { link.fire() }
         #if ST_GRAPHICS
         STAnimationScheduler.tick()

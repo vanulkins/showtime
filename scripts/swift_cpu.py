@@ -115,17 +115,30 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
         framework_files["CoreGraphics"].append(graphics_cpu.ROOT / "Canvas.swift")
         for name in ("CoreText", "UniformTypeIdentifiers", "ImageIO"):
             framework_files[name] = [graphics_cpu.ROOT / (name + ".swift")]
-    framework_files["UIKit"] = [BRIDGE]
+    framework_files["UIKit"] = [BRIDGE, BRIDGE.parent / "swift/Actions.swift"]
     if graphics:
         framework_files["UIKit"].extend(
             graphics_cpu.ROOT / (part + ".swift")
-            for part in ("GraphicsUI", "Transforms", "Motion", "Layers", "Properties")
+            for part in (
+                "GraphicsUI",
+                "Transforms",
+                "Motion",
+                "Layers",
+                "Properties",
+                "Touch",
+                "Controllers",
+                "Scrolling",
+            )
         )
         framework_files["QuartzCore"] = [graphics_cpu.ROOT / "QuartzCore.swift"]
         if (folder / "Objects.swift").exists():
             flags.extend(["-D", "ST_OBJC"])
         framework_files["AVFoundation"] = [graphics_cpu.ROOT / "AVFoundation.swift"]
     framework_files["AsyncDisplayKit"] = [NODES]
+    if graphics:
+        framework_files["AsyncDisplayKit"].append(
+            BRIDGE.parent / "swift/Controls.swift"
+        )
     if inputs.keys() & framework_files.keys():
         raise ValueError("Project libraries cannot replace compatibility frameworks")
     gcc = Path.home() / ".local/opt/showtime-swift/gcc/usr"
@@ -246,6 +259,15 @@ def execute(
     swift = shutil.which("swift") or str(
         Path.home() / ".local/opt/showtime-swift/bin/swift"
     )
+    if module_inputs is not None and lower:
+        import swift_sources
+
+        module_inputs, program, edits = swift_sources.prepare(
+            swift, folder, env, module_inputs, program
+        )
+        save_json(folder / "swift-edits.json", edits)
+        script.write_text(program)
+        lower = False
     command = (
         [swift, str(script)]
         if module_inputs is None
@@ -634,7 +656,8 @@ def render(repo, spec, out, host=None, modules=False):
             used[path] = hashlib.sha256(data).hexdigest()
         program = source + "\n" + "\n".join(lines)
         if host and spec.get("lowerControls", False):
-            program = lower_controls(program)
+            if not modules:
+                program = lower_controls(program)
             metadata["lowerControls"] = True
         if host:
             inputs = None
@@ -706,6 +729,14 @@ def render(repo, spec, out, host=None, modules=False):
             trees = execute(
                 program + emit("stFrames"), folder, scale, fonts, viewport=(w, h)
             )
+        if modules:
+            metadata["swiftSupport"] = {
+                p.name: sha256(p) for p in (BRIDGE.parent / "swift").glob("*.swift")
+            }
+            if (folder / "swift-edits.json").exists():
+                metadata["sourceEdits"] = json.loads(
+                    (folder / "swift-edits.json").read_text()
+                )
         hashes_png = {}
         for name in roots:
             image = draw(
