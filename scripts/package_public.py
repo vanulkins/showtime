@@ -29,6 +29,7 @@ def build(destination):
         if path.name not in {"edit_pilot.py", "tap-soften.py", "tap-white-variant.py"}:
             sources.append(path.relative_to(ROOT))
     sources.extend(path.relative_to(ROOT) for path in sorted((ROOT / "tests").glob("test_*.py")))
+    sources.extend(path.relative_to(ROOT) for path in sorted((ROOT / "scripts/objc").rglob("*")) if path.is_file() and path.suffix in (".h", ".m", ".swift"))
     for path in sources:
         target = destination / path
         target.parent.mkdir(parents=True, exist_ok=True)

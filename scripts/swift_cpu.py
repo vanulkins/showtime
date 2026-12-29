@@ -21,10 +21,21 @@ BRIDGE = Path(__file__).with_name("PortableViews.swift")
 
 
 NODES = BRIDGE.with_name("PortableNodes.swift")
+SUPPORT = {
+    "AudioToolbox": BRIDGE.parent / "objc/AudioToolbox.swift",
+    "CoreHaptics": BRIDGE.parent / "objc/CoreHaptics.swift",
+    "CoreMedia": BRIDGE.parent / "objc/CoreMedia.swift",
+    "CoreGraphics": BRIDGE.parent / "objc/Geometry.swift",
+    "ObjectiveC": BRIDGE.parent / "objc/ObjectiveC.swift",
+}
+
+
+def base_source():
+    return "\n".join(f.read_text() for f in [*SUPPORT.values(), BRIDGE, NODES])
 
 
 def sources(repo, paths, modules=False):
-    chunks = [] if modules else [BRIDGE.read_text(), NODES.read_text()]
+    chunks = [] if modules else [base_source()]
     hashes = {}
     for path in paths:
         if not path.endswith(".swift") or path in hashes:
@@ -45,9 +56,23 @@ def sources(repo, paths, modules=False):
 
 
 def lower_controls(program):
-    """Translate simple no-argument self selectors in a reviewed Swift host."""
+    """Translate reviewed control and display-link selectors to Swift closures."""
+    if sys.platform == "linux":
+        program = re.sub(
+            r"(?m)^([ \t]*)import UIKit\.UIGestureRecognizerSubclass[ \t]*$",
+            r"\1import UIKit",
+            program,
+        )
+        program = re.sub(
+            r"(?m)^([ \t]*)import Darwin[ \t]*$", r"\1import Glibc", program
+        )
     program = re.sub(
-        r"(?m)^(\s*)@objc[ \t]+((?:private |public |fileprivate |internal )?func \w+\(\)\s*\{)",
+        r"\bCADisplayLink\(target:\s*self,\s*selector:\s*#selector\(self\.(\w+)\)\)",
+        r"CADisplayLink(handler: self.\1)",
+        program,
+    )
+    program = re.sub(
+        r"(?m)^(\s*)@objc[ \t]+((?:private |public |fileprivate |internal )?(?:dynamic )?func \w+\((?:(?:_ )?\w+:\s*CADisplayLink)?\)\s*\{)",
         r"\1\2",
         program,
     )
@@ -59,9 +84,13 @@ def lower_controls(program):
 
 
 def compile_modules(swift, folder, env, inputs, lower):
-    """Build two compatibility libraries and link unmerged project files on Linux."""
+    """Build compatibility libraries and link unmerged project files on Linux."""
     if sys.platform != "linux":
         raise ValueError("The module linker requires Linux")
+    header = BRIDGE.parent / "objc/Accelerate/Accelerate.h"
+    (folder / "Accelerate.h").write_bytes(header.read_bytes())
+    with (folder / "module.modulemap").open("a") as modules:
+        modules.write('module Accelerate { header "Accelerate.h" export * }\n')
     flags = [swift, "--driver-mode=swiftc", "-j", "1", "-I", ".", "-L", "."]
     gcc = Path.home() / ".local/opt/showtime-swift/gcc/usr"
     if gcc.is_dir():
@@ -79,8 +108,12 @@ def compile_modules(swift, folder, env, inputs, lower):
         if process.returncode:
             raise ValueError(process.stderr[:3600] or "Swift linking failed")
 
-    libs = []
-    for module, path in (("UIKit", BRIDGE), ("AsyncDisplayKit", NODES)):
+    libs = ["-lSTNative"] if (folder / "libSTNative.so").exists() else []
+    for module, path in (
+        *SUPPORT.items(),
+        ("UIKit", BRIDGE),
+        ("AsyncDisplayKit", NODES),
+    ):
         compile(
             "-D",
             "ST_SEPARATE_MODULES",
@@ -90,6 +123,11 @@ def compile_modules(swift, folder, env, inputs, lower):
             "-module-name",
             module,
             str(path.resolve()),
+            *(
+                ["Objects.swift"]
+                if module == "UIKit" and (folder / "Objects.swift").exists()
+                else []
+            ),
             *libs,
             "-o",
             f"lib{module}.so",
@@ -127,7 +165,16 @@ def compile_modules(swift, folder, env, inputs, lower):
     return [str(folder / "run-host")]
 
 
-def execute(program, folder, scale=3, fonts=None, module_inputs=None, lower=False):
+def execute(
+    program,
+    folder,
+    scale=3,
+    fonts=None,
+    module_inputs=None,
+    lower=False,
+    native=None,
+    viewport=None,
+):
     if not (folder / "metrics.json").exists():
         save_json(
             folder / "metrics.json",
@@ -138,6 +185,23 @@ def execute(program, folder, scale=3, fonts=None, module_inputs=None, lower=Fals
         ST_PYTHON=sys.executable,
         ST_METRICS=str(BRIDGE.with_name("swift_metrics.py").resolve()),
     )
+    if native:
+        import objc_cpu
+
+        repo, spec, hashes = native
+        env.update(
+            ST_WIDTH=str(spec["viewport"][0]),
+            ST_HEIGHT=str(spec["viewport"][1]),
+            ST_SCALE=str(scale),
+        )
+        extra = objc_cpu.build(repo, spec["objectiveC"], folder, hashes, env)
+        if extra.keys() & module_inputs.keys():
+            raise ValueError("Choose distinct Swift and Objective-C module names")
+        module_inputs = {**extra, **module_inputs}
+    if viewport:
+        env.update(
+            ST_WIDTH=str(viewport[0]), ST_HEIGHT=str(viewport[1]), ST_SCALE=str(scale)
+        )
     script = folder / "main.swift"
     if module_inputs is not None:
         program = "@testable import UIKit\n@testable import AsyncDisplayKit\n" + program
@@ -198,7 +262,7 @@ def draw(tree, scale, repo, assets, fonts, used):
             or min(width, height) < 0
         ):
             raise ValueError("Unsupported view dimensions")
-        group = node["alpha"] < 1 or node["clip"]
+        group = node["alpha"] < 1 or node["clip"] or "transform" in node
         before = None
         if group:
             before = canvas.copy()
@@ -296,6 +360,32 @@ def draw(tree, scale, repo, assets, fonts, used):
                     )
                 alpha = ImageChops.multiply(alpha, mask)
             canvas.putalpha(alpha.point(lambda v: round(v * min(1, node["alpha"]))))
+            if "transform" in node:
+                a, b, c, d, tx, ty = node["transform"]
+                det = a * d - b * c
+                if abs(det) < 1e-12:
+                    canvas.paste(before)
+                    return
+                x0 = left + width / 2
+                y0 = top + height / 2
+                px = x0 + scale * tx
+                py = y0 + scale * ty
+                matrix = (
+                    d / det,
+                    -c / det,
+                    x0 - (d * px - c * py) / det,
+                    -b / det,
+                    a / det,
+                    y0 - (-b * px + a * py) / det,
+                )
+                canvas.paste(
+                    canvas.transform(
+                        canvas.size,
+                        Image.Transform.AFFINE,
+                        matrix,
+                        Image.Resampling.BICUBIC,
+                    )
+                )
             before.alpha_composite(canvas)
             canvas.paste(before)
 
@@ -360,7 +450,9 @@ def harness(repo, spec, driver, modules=False):
         include,
         driver.read_text(),
     )
-    if not hashes and not (modules and spec.get("libraries")):
+    if not hashes and not (
+        modules and (spec.get("libraries") or spec.get("objectiveC"))
+    ):
         raise ValueError("Select code from the pinned checkout")
     return source + "\n" + body, hashes, fragments
 
@@ -396,7 +488,7 @@ def render(repo, spec, out, host=None, modules=False):
     ):
         raise ValueError("Use integer dimensions up to 6 MP")
     metadata = {}
-    if spec.get("libraries") and not (modules and host):
+    if (spec.get("libraries") or spec.get("objectiveC")) and not (modules and host):
         raise ValueError("Project libraries require --host and --modules")
     if host:
         source, hashes, fragments = harness(repo, spec, host, modules)
@@ -409,7 +501,7 @@ def render(repo, spec, out, host=None, modules=False):
             # Only instantiate direct subclasses found in the selected project files.
             roots = re.findall(
                 r"(?m)^[ \t]*(?:(?:public|final|internal|open|private|fileprivate)\s+)*class\s+(\w+)\s*:\s*(?:UIViewController|UIView|UILabel|UIImageView|UIScrollView|ASDisplayNode|ASImageNode|ASScrollNode)\b",
-                source[len(BRIDGE.read_text()) + len(NODES.read_text()) + 1 :],
+                source[len(base_source()) :],
             )
         if (
             not isinstance(roots, list)
@@ -481,7 +573,15 @@ def render(repo, spec, out, host=None, modules=False):
                 fonts,
                 inputs,
                 spec.get("lowerControls", False),
+                viewport=(w, h),
+                native=(repo, spec, hashes) if spec.get("objectiveC") else None,
             )
+            if spec.get("objectiveC"):
+                import objc_cpu
+
+                metadata.update(
+                    objectiveC=spec["objectiveC"], nativeBridge=objc_cpu.fingerprints()
+                )
             metadata["separateModules"] = modules
             if (folder / "observations.json").is_file():
                 metadata["observations"] = json.loads(
@@ -497,7 +597,9 @@ def render(repo, spec, out, host=None, modules=False):
             if not roots:
                 raise ValueError("Call stSample in the host")
         else:
-            trees = execute(program + emit("stFrames"), folder, scale, fonts)
+            trees = execute(
+                program + emit("stFrames"), folder, scale, fonts, viewport=(w, h)
+            )
         hashes_png = {}
         for name in roots:
             image = draw(
@@ -521,6 +623,7 @@ def render(repo, spec, out, host=None, modules=False):
                 scale=scale,
                 bridge=sha256(BRIDGE),
                 nodes=sha256(NODES),
+                support={name: sha256(f) for name, f in SUPPORT.items()},
                 metrics=sha256(BRIDGE.with_name("swift_metrics.py")),
                 **metadata,
                 fidelity="Swift source with portable views, UIKit parity unverified",

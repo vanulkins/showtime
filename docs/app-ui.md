@@ -67,17 +67,17 @@ python "$SHOWTIME/scripts/swift_cpu.py" app spec.json run --execute-reviewed
 python "$SHOWTIME/scripts/offline.py" check run/scene.json
 ```
 
-For interactive views and view-backed nodes, use a small reviewed Swift host to instantiate the actual project types, pass inputs and drive events. On Linux, compile separate libraries and source files with the Swift compiler, clang, linker and the distribution's C development files installed. One compile job runs at a time. In this mode the two compatibility libraries implement a subset of UIKit and AsyncDisplayKit in Swift. The compiler prepends testable imports to selected files and links them under their own module names.
+For interactive views and view-backed nodes, use a small reviewed Swift host to instantiate the actual project types, pass inputs and drive events. On Linux, compile separate libraries and source files with the Swift compiler, clang, linker and the distribution's C development files installed. One compile job runs at a time. In this mode the compatibility libraries implement a subset of UIKit and AsyncDisplayKit in Swift. The compiler prepends testable imports to selected files and links them under their own module names.
 
 ```sh
 python "$SHOWTIME/scripts/swift_cpu.py" app spec.json run --host host.swift --modules --execute-reviewed
 ```
 
 - List whole Swift source paths under sources. For additional modules use libraries, a JSON object mapping module names to arrays of Swift source paths in dependency order. Import those libraries in the host. Include only code you have reviewed. Keep platform-specific dependencies visible.
-- In the host use `// @source Sources/Views.swift:TypeName` to compile a selected top-level class, enum, protocol or struct directly from the pinned file. Swift's parse dump supplies its line range. Check conditional compilation, preceding attributes, extensions and imports. Use whole files when possible. Selected declarations share file scope with the host. For simple zero-argument target actions, lowerControls=true converts a standalone addTarget call with a self selector to a weak Swift closure. Inspect each conversion. General Objective-C dispatch is unavailable.
+- In the host use `// @source Sources/Views.swift:TypeName` to compile a selected top-level class, enum, protocol or struct directly from the pinned file. Swift's parse dump supplies its line range. Check conditional compilation, preceding attributes, extensions and imports. Use whole files when possible. Selected declarations share file scope with the host. For simple zero-argument target actions, lowerControls=true converts a standalone addTarget call with a self selector to a weak Swift closure. Inspect each conversion. For display links it converts a single self selector to a bound Swift method. On Linux it maps standalone Darwin imports to Glibc and UIKit.UIGestureRecognizerSubclass to UIKit. Use stTouchPath with a list of points for a single contact. Simultaneous gestures and multi-touch arbitration are unsupported. This does not enable Swift Objective-C interoperability.
 - Set the root frame and provide the real data and initial state. Call `stSample("start", root)`, drive an actual control with `root.view.stTap(point)` for a node or `root.stTap(point)` for a view, or use insertText and deleteBackward on a text field. Sample successive states with unique names in execution order. Each sample records the current hierarchy synchronously. An optional observations.json written by the host in its working directory is included in layout.json. Keep test adapters and changes separate from the skill.
 - The portable renderer supports explicit frames, nested bounds, clipping, scroll offsets, flat sublayers, single-line labels, image tint, basic controls, delegate-mediated editing, view-backed ASDisplayNode children, layout callbacks and hit testing. It measures text using the same FreeType font as the rasterizer. Review ui-sources/layout.json for source blobs, substitutions, font fallback and samples. Use opaque roots.
-- This is partial source compatibility. It does not execute Apple binaries, the Objective-C runtime, Auto Layout, arbitrary Texture specs, asynchronous drawing, platform blur or the full animation system. A static sample does not capture an animation. Validate the actual active components and disclose adapters. Component crops and data probes are internal work products. Never present them as full app screens. Portable scenes cannot satisfy require_app_frames.
+- This is partial source compatibility. It does not execute Apple binaries, Auto Layout, arbitrary Texture specs, asynchronous drawing, platform blur or the full animation system. A static sample does not capture an animation. Validate the actual active components and disclose adapters. Component crops and data probes are internal work products. Never present them as full app screens. Portable scenes cannot satisfy require_app_frames.
 
 For larger applications isolate pure functions first. A reviewed Swift harness can call them using measured inputs and define a JSON-compatible `stResult`. Lines of the form `// @source relative/file.swift:12-19` insert those original lines from the pinned commit. Preserve surrounding control flow and list assumptions. The probe produces data only. Do not copy UI coordinates into the harness as evidence. Verify file hashes and adjust ranges on version changes.
 
@@ -137,3 +137,55 @@ Save scene.json alongside ui-sources. Use the registered images as the base laye
 - `preserve` lists recognizable unchanged UI for additional comparison. Each sample and the frame just before each associated gesture are checked in local tiles outside the edits. Register separate stable states for a scroll, keyboard, or other changed background. Do not mask errors, shrink boxes or relax limits to pass.
 - `python scripts/offline.py check take/scene.json`, `frame` and `render` use the same comparison. Keep the report with the take. For custom rendering run check on the actual unframed video before compositing. A technical pass cannot authenticate the original files, prove that all states were listed, read rendered text or establish visual acceptance. Compare outputs side by side, including the final values, contact frames and animation interiors.
 - Use `{"mode":"capture","origin":"actual recording source"}` only for an unmodified recording. A composed screen saved as MP4 is still authored. For a genuinely original product use `original`, or `redesign` only for an explicitly requested replacement of the existing design. In either case record the user's actual direction in `brief`. Adding a feature, “make it beautiful” and “improve this example” do not authorize a redesign. Older plans need the appropriate `ui` entry for check and render.
+
+## Objective-C on Linux
+
+Use the module host above on Linux x86-64. Compile reviewed source in isolation under an unprivileged user without credentials. Classes, categories and load-time code execute in the host process. Swift and GNUstep have separate object runtimes. Exchange opaque handles, scalar arguments and serialized values through the C bridge.
+
+Add an optional section to the same pinned project spec. The paths in files are relative to the project root. Include every local header needed by the selected implementations. List include directories under include and the headers declaring exported functions under imports. Functions use the return type first, followed by positional argument types.
+
+```json
+{
+  "objectiveC": {
+    "Controls": {
+      "files": ["Sources/Control.m", "Sources/Control.h"],
+      "include": ["Sources"],
+      "imports": ["Control.h"],
+      "functions": {"ControlHeight": ["CGFloat", "CGFloat"]}
+    }
+  }
+}
+```
+
+Import the module in the host. For an existing zero-argument class initializer use `let root = STObject("Control")`. Sample with `try stSample("before", root)`, call `root.tap(point)` and sample again. Use get and set for JSON-compatible KVC values and send for a void selector with no arguments. Function wrappers accept Double, CGFloat, Bool, Int and Int32, plus String inputs. Add class names to objectTypes for non-null object handles. Omit functions when using only class lookup. See tests/test_objc_cpu.py for an executable control with nested nodes and a display link.
+
+Advance the 60 Hz host one tick per `STClock.advance()`. Sample explicitly at the required times. This drives registered Swift display links synchronously. It does not pump arbitrary run loops. Read `STFeedback.drain()` for timed requests for haptics and system sounds. No hardware feedback or audio is generated. The pixel APIs cover CPU ARGB/BGRA storage, ready image samples and two ARGB8888 channel operations. They do not provide video codecs or IOSurface sharing. Swift and Objective-C view hierarchies are separate. The compatibility headers only implement selected methods. Verify each exercised path, especially dynamic selectors.
+
+### Building the optional runtime
+
+Use Swift with clang, dispatch and BlocksRuntime. Set SHOWTIME_SWIFT_ROOT to the toolchain usr directory if outside ~/.local/opt/showtime-swift/tool/usr. Install a C/C++ toolchain with development headers, CMake, Ninja, GNU Make, pkg-config, robin-map and libffi headers. The following minimal GNUstep build is intended for offline UI computation. TLS, ICU, XML and XSLT are disabled. Use an empty working directory and a fresh user prefix. Review upstream sources before building.
+
+```sh
+set -eu
+export PREFIX="${SHOWTIME_OBJC_PREFIX:-$HOME/.local/opt/showtime-objc-v1}"
+export PATH="${SHOWTIME_SWIFT_ROOT:-$HOME/.local/opt/showtime-swift/tool/usr}/bin:$PREFIX/bin:$PATH"
+export CC=clang CXX=clang++ OBJC=clang OBJCXX=clang++
+export CPP="clang -E" CXXCPP="clang++ -E" OBJCPP="clang -E"
+export CPPFLAGS="-I$PREFIX/include" LDFLAGS="-L$PREFIX/lib -Wl,-rpath,$PREFIX/lib"
+export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fetch_source() {
+  git init -q "$1"
+  git -C "$1" fetch --depth=1 "https://github.com/gnustep/$1.git" "$2"
+  git -C "$1" checkout --detach "$2"
+}
+fetch_source libobjc2 82affec66250e86bb204b41e1bf9a6a6aecbf022
+fetch_source tools-make 7e585f8e45e4aeb2eeca8d9c362fb04f18df25ec
+fetch_source libs-base 2dd719ab545b3bf30f797c70dc9c766d02f5f684
+cmake -G Ninja -B build -S libobjc2 -DCMAKE_INSTALL_PREFIX="$PREFIX" -DGNUSTEP_INSTALL_TYPE=NONE -DCMAKE_INSTALL_LIBDIR=lib -DTESTS=OFF -DCMAKE_BUILD_TYPE=Release
+ninja -C build -j1 install
+(cd tools-make && ./configure --prefix="$PREFIX" --with-layout=fhs --with-library-combo=ng-gnu-gnu --enable-objc-arc --with-runtime-abi=gnustep-2.0 && make -j1 install)
+export GNUSTEP_MAKEFILES="$PREFIX/share/GNUstep/Makefiles"
+(cd libs-base && ./configure --prefix="$PREFIX" --disable-tls --disable-icu --disable-libdispatch --disable-xslt --disable-xml && make -j1 debug=no messages=no install)
+python -m unittest discover -s "$SHOWTIME/tests" -p test_objc_cpu.py -v
+```

@@ -1,6 +1,10 @@
 // CPU subset. Unsupported view APIs should produce compiler errors.
 @_exported import Foundation
-#if canImport(CoreGraphics)
+#if ST_SEPARATE_MODULES
+@_exported import ObjectiveC
+@_exported import AudioToolbox
+@_exported import CoreGraphics
+#elseif canImport(CoreGraphics)
 import CoreGraphics
 #endif
 
@@ -36,7 +40,19 @@ public struct UIColor: Equatable {
     static let gray = UIColor(white: 0.5, alpha: 1)
 }
 
-class CALayer {
+public class UIScreen {
+    public static let main = UIScreen()
+    private let env = ProcessInfo.processInfo.environment
+    public var maximumFramesPerSecond: Int { 60 }
+    public var scale: CGFloat { CGFloat(Double(env["ST_SCALE"] ?? "1") ?? 1) }
+    public var bounds: CGRect {
+        CGRect(x:0,y:0,width:Int(env["ST_WIDTH"] ?? "0") ?? 0,height:Int(env["ST_HEIGHT"] ?? "0") ?? 0)
+    }
+}
+public class CALayer: STAssociated {
+    public let stAssociations = STAssociations()
+    public var shouldRasterize = false
+    public var rasterizationScale: CGFloat = 1
     var frame = CGRect.zero
     var opacity: Float = 1
     private(set) var sublayers: [CALayer] = []
@@ -69,7 +85,11 @@ protocol STBackingNode: AnyObject {
     func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView?
 }
 public class UIEvent {}
-open class UIView {
+open class UIView: Hashable, STAssociated {
+    public let stAssociations = STAssociations()
+    public static func ==(a: UIView,b: UIView) -> Bool { a === b }
+    public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+    var transform = CGAffineTransform.identity
     var frame: CGRect
     var bounds: CGRect {
         get { CGRect(origin: stOrigin, size: frame.size) }
@@ -82,16 +102,22 @@ open class UIView {
     private var stOrigin = CGPoint.zero
     var layer = CALayer()
     weak var stOwner: STBackingNode?
-    private var stWindowOrigin: CGPoint {
-        let parent = superview?.stWindowOrigin ?? .zero
-        return CGPoint(x: parent.x + frame.minX - bounds.minX, y: parent.y + frame.minY - bounds.minY)
+    private func toWindow(_ p: CGPoint) -> CGPoint {
+        let local = CGPoint(x:p.x-bounds.midX,y:p.y-bounds.midY).applying(transform)
+        let next = CGPoint(x:local.x+center.x,y:local.y+center.y)
+        return superview?.toWindow(next) ?? next
+    }
+    private func fromWindow(_ p: CGPoint) -> CGPoint {
+        let parent = superview?.fromWindow(p) ?? p
+        let local = CGPoint(x:parent.x-center.x,y:parent.y-center.y).applying(transform.inverted())
+        return CGPoint(x:local.x+bounds.midX,y:local.y+bounds.midY)
     }
     func convert(_ point: CGPoint, to other: UIView?) -> CGPoint {
-        let a = stWindowOrigin, b = other?.stWindowOrigin ?? .zero
-        return CGPoint(x: point.x + a.x - b.x, y: point.y + a.y - b.y)
+        let window = toWindow(point)
+        return other?.fromWindow(window) ?? window
     }
     func convert(_ point: CGPoint, from other: UIView?) -> CGPoint {
-        other?.convert(point, to:self) ?? CGPoint(x:point.x-stWindowOrigin.x,y:point.y-stWindowOrigin.y)
+        fromWindow(other?.toWindow(point) ?? point)
     }
     func point(inside p: CGPoint, with event: UIEvent?) -> Bool { bounds.contains(p) }
     func hitTest(_ p: CGPoint, with event: UIEvent?) -> UIView? {
@@ -105,9 +131,44 @@ open class UIView {
         }
         return self
     }
-    @discardableResult func stTap(_ point: CGPoint) -> Bool {
-        guard let control = hitTest(point,with:nil) as? UIControl else { return false }
-        return control.stActivate()
+    private var gestures: [UIGestureRecognizer] = []
+    public func addGestureRecognizer(_ gesture: UIGestureRecognizer) {
+        gesture.view?.removeGestureRecognizer(gesture)
+        gestures.append(gesture)
+        gesture.view = self
+    }
+    public func removeGestureRecognizer(_ gesture: UIGestureRecognizer) {
+        gestures.removeAll { $0 === gesture }
+        if gesture.view === self { gesture.view = nil }
+    }
+    @discardableResult public func stTap(_ point: CGPoint) -> Bool { stTouchPath([point]) }
+    @discardableResult public func stTouchPath(_ points: [CGPoint]) -> Bool {
+        let event = UIEvent()
+        guard let first = points.first, let hit = hitTest(first,with:event) else { return false }
+        var active: [UIGestureRecognizer] = []
+        var ancestor: UIView? = hit
+        while let current = ancestor {
+            active += current.gestures.filter { $0.isEnabled }
+            ancestor = current.superview
+        }
+        let touch = UITouch()
+        touch.windowPoint = toWindow(first)
+        for g in active { g.reset(); g.touchesBegan([touch],with:event) }
+        for point in points.dropFirst() {
+            touch.windowPoint = toWindow(point)
+            for g in active where g.state == .possible || g.state == .changed || g.state == .began {
+                g.touchesMoved([touch],with:event)
+            }
+        }
+        for g in active where g.state == .possible || g.state == .changed || g.state == .began {
+            g.touchesEnded([touch],with:event)
+        }
+        let recognized = active.filter { $0.state == .ended }
+        if recognized.contains(where: { $0.cancelsTouchesInView }) { return true }
+        if let control = hit as? UIControl, hitTest(points.last!,with:event) === hit {
+            return control.stActivate(touch) || !recognized.isEmpty
+        }
+        return !recognized.isEmpty
     }
     func sizeThatFits(_ size: CGSize) -> CGSize { bounds.size }
     func sizeToFit() { frame.size = sizeThatFits(CGSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude)) }
@@ -152,6 +213,10 @@ open class UIView {
             "type": String(describing: type(of:self)), "frame":[frame.minX,frame.minY,frame.width,frame.height],
             "alpha":alpha, "hidden":isHidden, "clip":clipsToBounds, "radius":layer.cornerRadius,
             "border":layer.borderWidth, "origin":[bounds.minX,bounds.minY], "children":layer.sublayers.map { $0.stNode() } + subviews.map { $0.stNode() }]
+        if transform != .identity {
+            let t = transform
+            node["transform"] = [t.a,t.b,t.c,t.d,t.tx,t.ty]
+        }
         node["fill"] = backgroundColor?.rgba
         node["stroke"] = layer.borderColor?.rgba
         if let label = self as? UILabel, let text = label.text {
@@ -257,7 +322,45 @@ func stRender(_ root: Any, width: CGFloat, height: CGFloat) -> [String:Any] {
 }
 
 // Controls dispatch closures synchronously on the Swift driver's thread.
-public class UITouch: NSObject {}
+public class UITouch: NSObject {
+    fileprivate var windowPoint = CGPoint.zero
+    public func location(in view: UIView?) -> CGPoint {
+        view?.convert(windowPoint, from:nil) ?? windowPoint
+    }
+}
+open class UIGestureRecognizer {
+    public enum State { case possible, began, changed, ended, cancelled, failed
+        public static var recognized: Self { .ended }
+    }
+    public fileprivate(set) weak var view: UIView?
+    public var isEnabled = true
+    public var cancelsTouchesInView = true
+    public var stHandler: ((UIGestureRecognizer) -> Void)?
+    public var state: State = .possible {
+        didSet {
+            if state == .ended || state == .began || state == .changed { stHandler?(self) }
+        }
+    }
+    public init() {}
+    open func reset() { state = .possible }
+    open func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {}
+    open func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {}
+    open func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {}
+    open func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
+}
+open class UITapGestureRecognizer: UIGestureRecognizer {
+    private var start: CGPoint?
+    open override func reset() { super.reset(); start = nil }
+    open override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        start = touches.first?.location(in:view)
+    }
+    open override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let a = start, let b = touches.first?.location(in:view), hypot(a.x-b.x,a.y-b.y) > 10 { state = .failed }
+    }
+    open override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if state == .possible && start != nil { state = .ended }
+    }
+}
 open class UIControl: UIView {
     open func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { isEnabled }
     open func endTracking(_ touch: UITouch?, with event: UIEvent?) {}
@@ -288,8 +391,7 @@ open class UIControl: UIView {
     func sendActions(for events: Event) {
         for (flags, body) in handlers where !flags.intersection(events).isEmpty { body() }
     }
-    func stActivate() -> Bool {
-        let touch = UITouch()
+    func stActivate(_ touch: UITouch = UITouch()) -> Bool {
         guard isEnabled, beginTracking(touch,with:nil) else { return false }
         isHighlighted = true
         sendActions(for:.touchDown)
@@ -402,3 +504,97 @@ func stSample(_ name: String, _ view: UIView) {
     stSamples.append(["name":name, "tree":view.stNode()])
 }
 func stSample(_ name: String, _ node: STBackingNode) { stSample(name,node.view) }
+
+public final class UIApplication {
+    public enum State { case active, inactive, background }
+    public static let shared = UIApplication()
+    public static let willEnterForegroundNotification = Notification.Name("UIApplicationWillEnterForegroundNotification")
+    public static let didEnterBackgroundNotification = Notification.Name("UIApplicationDidEnterBackgroundNotification")
+    public var applicationState: State = .active {
+        didSet {
+            if (oldValue == .background) != (applicationState == .background) {
+                NotificationCenter.default.post(name: applicationState == .background ? Self.didEnterBackgroundNotification : Self.willEnterForegroundNotification, object: self)
+            }
+        }
+    }
+}
+
+public struct CAFrameRateRange: Equatable {
+    public var minimum, maximum, preferred: Float
+    public static let `default` = CAFrameRateRange(minimum: 0, maximum: 0)
+    public init(minimum: Float, maximum: Float, preferred: Float = 0) {
+        self.minimum = minimum
+        self.maximum = maximum
+        self.preferred = preferred
+    }
+}
+
+// Frame time belongs to the reviewed host. No wall-clock drift during slow renders.
+public enum STClock {
+    fileprivate static var links: [CADisplayLink] = []
+    public private(set) static var frame = 0
+    public static func advance() {
+        frame += 1
+        STFeedback.advance(to: Double(frame) / 60)
+        for link in links { link.fire() }
+    }
+}
+
+public func CACurrentMediaTime() -> Double { 1 + Double(STClock.frame) / 60 }
+
+public final class CADisplayLink {
+    private var handler: ((CADisplayLink) -> Void)?
+    public var preferredFrameRateRange = CAFrameRateRange.default
+    public var preferredFramesPerSecond = 0
+    public var isPaused = false
+    public private(set) var timestamp = 0.0
+    public private(set) var targetTimestamp = 0.0
+    public let duration = 1.0 / 60
+    private var next = 0
+    public init(handler: @escaping (CADisplayLink) -> Void) { self.handler = handler }
+    public func add(to loop: RunLoop, forMode mode: RunLoop.Mode) {
+        if handler != nil && !STClock.links.contains(where: { $0 === self }) {
+            STClock.links.append(self)
+        }
+    }
+    public func invalidate() {
+        handler = nil
+        STClock.links.removeAll { $0 === self }
+    }
+    fileprivate func fire() {
+        guard !isPaused, STClock.frame >= next, let callback = handler else { return }
+        let requested = preferredFrameRateRange.preferred > 0 ? preferredFrameRateRange.preferred : preferredFrameRateRange.maximum
+        let fps = requested > 0 ? Int(requested) : preferredFramesPerSecond
+        let stride = fps > 0 ? max(1, Int((60.0 / Double(fps)).rounded())) : 1
+        next = STClock.frame + stride
+        timestamp = CACurrentMediaTime()
+        targetTimestamp = timestamp + duration * Double(stride)
+        callback(self)
+    }
+}
+
+public class UIFeedbackGenerator {
+    private var prepared = false
+    public init() {}
+    public func prepare() { prepared = true }
+    fileprivate func emit(_ kind: String, _ values: [String:Any]) {
+        var data = values
+        data["prepared"] = prepared
+        STFeedback.record(kind,data)
+        prepared = false
+    }
+}
+public final class UISelectionFeedbackGenerator: UIFeedbackGenerator {
+    public func selectionChanged() { emit("selection",[:]) }
+}
+public final class UIImpactFeedbackGenerator: UIFeedbackGenerator {
+    public enum FeedbackStyle: String { case light, medium, heavy, soft, rigid }
+    private let style: FeedbackStyle
+    public init(style: FeedbackStyle = .medium) { self.style = style; super.init() }
+    public func impactOccurred() { emit("impact",["style":style.rawValue]) }
+    public func impactOccurred(intensity: CGFloat) { emit("impact",["style":style.rawValue,"intensity":Double(intensity)]) }
+}
+public final class UINotificationFeedbackGenerator: UIFeedbackGenerator {
+    public enum FeedbackType: String { case success, error, warning }
+    public func notificationOccurred(_ type: FeedbackType) { emit("notification",["type":type.rawValue]) }
+}

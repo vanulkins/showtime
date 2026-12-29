@@ -1,0 +1,203 @@
+"""Compile selected Objective-C files on Linux and expose a narrow C ABI to Swift."""
+
+import os
+import re
+import subprocess
+from pathlib import Path, PurePosixPath
+
+from media_io import sha256
+
+ROOT = Path(__file__).resolve().with_name("objc")
+SCALARS = {
+    "Double": "double",
+    "CGFloat": "double",
+    "Bool": "_Bool",
+    "Int": "long",
+    "Int32": "int",
+}
+
+
+def identifier(name):
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", name):
+        raise ValueError(f"Invalid Objective-C identifier: {name}")
+    return name
+
+
+def project_path(name):
+    path = PurePosixPath(name)
+    if (
+        path.is_absolute()
+        or ".." in path.parts
+        or not re.fullmatch(r"[\w./ +@-]+", name)
+    ):
+        raise ValueError(f"Expected a relative source path: {name}")
+    return path
+
+
+def wrappers(module, exports):
+    """Emit type checked calls. The project header remains the authority for each call."""
+    header, body, swift = [], [], ["@_exported import UIKit", "import STBridge"]
+    for name, signature in exports.items():
+        cname = f"st_{module}_{identifier(name)}"
+        result, *params = signature
+        args, native, call, decl = [], [], [], []
+        for i, typ in enumerate(params):
+            key = f"a{i}"
+            abi = SCALARS.get(typ, "const char *" if typ == "String" else "void *")
+            args.append(f"{abi} {key}")
+            decl.append(f"_ {key}: {identifier(typ)}")
+            if typ in SCALARS:
+                native.append(key)
+                call.append(key)
+            elif typ == "String":
+                native.append(f"[NSString stringWithUTF8String:{key}]")
+                call.append(key)
+            else:
+                native.append(f"(__bridge id){key}")
+                call.append(key + ".handle")
+        abi = SCALARS.get(result, "void" if result == "Void" else "void *")
+        prototype = f"{abi} {cname}({', '.join(args) or 'void'})"
+        header.append(prototype + ";")
+        invoke = f"{name}({', '.join(native)})"
+        bridge = f"{cname}({', '.join(call)})"
+        if result == "Void":
+            stmt = invoke + ";"
+        elif result in SCALARS:
+            stmt = f"return {invoke};"
+        else:
+            stmt = f"return (__bridge_retained void *){invoke};"
+            bridge = f"STObject(retained: {bridge})"
+        body.append(prototype + " { @autoreleasepool { " + stmt + " } }")
+        swift.append(
+            f"public func {name}({', '.join(decl)}) -> {identifier(result)} {{ {bridge} }}"
+        )
+    return "\n".join(header), "\n".join(body), "\n".join(swift)
+
+
+def build(repo, modules, folder, hashes, env):
+    prefix = Path(
+        os.environ.get(
+            "SHOWTIME_OBJC_PREFIX", Path.home() / ".local/opt/showtime-objc-v1"
+        )
+    ).resolve()
+    swift = Path(
+        os.environ.get(
+            "SHOWTIME_SWIFT_ROOT", Path.home() / ".local/opt/showtime-swift/tool/usr"
+        )
+    ).resolve()
+    if not (prefix / "include/Foundation/Foundation.h").exists():
+        raise ValueError("Install GNUstep Base with libobjc2, set SHOWTIME_OBJC_PREFIX")
+    clang = swift / "bin/clang"
+    if not clang.exists():
+        raise ValueError(
+            "Set SHOWTIME_SWIFT_ROOT to the Swift toolchain containing bin/clang"
+        )
+    headers = folder / "objc-headers"
+    headers.mkdir()
+    for part in ("dispatch", "os"):
+        (headers / part).symlink_to(
+            swift / "lib/swift" / part, target_is_directory=True
+        )
+    lib = swift / "lib/swift/linux"
+    extra = swift.parents[1] / "deps/usr/lib/x86_64-linux-gnu"
+    gcc = swift.parents[1] / "gcc/usr"
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(
+        str(d) for d in [prefix / "lib", extra, lib, env.get("LD_LIBRARY_PATH")] if d
+    )
+    cmd = [
+        str(clang),
+        "-fobjc-arc",
+        "-fblocks",
+        "-fobjc-runtime=gnustep-2.0",
+        "-fobjc-exceptions",
+        "-fexceptions",
+        "-DGNUSTEP",
+        "-DGNUSTEP_BASE_LIBRARY=1",
+        "-DGNUSTEP_RUNTIME=1",
+        "-D_NONFRAGILE_ABI=1",
+        "-fconstant-string-class=NSConstantString",
+        "-I" + str(prefix / "include"),
+        "-I" + str(headers),
+        "-I" + str(ROOT),
+        "-fPIC",
+        "-shared",
+    ]
+    if gcc.is_dir():
+        cmd.append("--gcc-toolchain=" + str(gcc))
+    c_files = [str(ROOT / "Bridge.m")]
+    public = [(ROOT / "Bridge.h").read_text()]
+    impl = ["#import <UIKit/UIKit.h>"]
+    swift_modules = {}
+    aliases = set()
+    for name, spec in modules.items():
+        identifier(name)
+        if name in {
+            "Swift",
+            "AppHost",
+            "Foundation",
+            "STBridge",
+            "UIKit",
+            "AsyncDisplayKit",
+        }:
+            raise ValueError("Reserved module name")
+        src = folder / "native" / name
+        for path in spec["files"]:
+            target = src / project_path(path)
+            if target.suffix not in (".m", ".h", ".c"):
+                raise ValueError("Select Objective-C source and headers only")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(repo.read(path))
+            hashes[path] = repo.blobs[path][0]
+            if target.suffix != ".h":
+                c_files.append(str(target))
+        for base in spec.get("include", ["."]):
+            cmd.append("-I" + str(src / project_path(base)))
+        for header in spec.get("imports", []):
+            impl.append(f"#import <{project_path(header)}>")
+        h, m, s = wrappers(name, spec.get("functions", {}))
+        public.append(h)
+        impl.append(m)
+        aliases.update(identifier(t) for t in spec.get("objectTypes", []))
+        swift_modules[name] = [s]
+    (folder / "STBridge.h").write_text("\n".join(public))
+    (folder / "module.modulemap").write_text(
+        'module STBridge { header "STBridge.h" export * }\n'
+    )
+    (folder / "exports.m").write_text("\n".join(impl))
+    (folder / "Objects.swift").write_text(
+        (ROOT / "Objects.swift").read_text()
+        + "\n"
+        + "\n".join(f"public typealias {t} = STObject" for t in sorted(aliases))
+    )
+    cmd.extend(
+        [
+            *c_files,
+            "exports.m",
+            "-L" + str(prefix / "lib"),
+            "-L" + str(lib),
+            "-Wl,-z,defs",
+            "-lgnustep-base",
+            "-lobjc",
+            "-ldispatch",
+            "-lm",
+            "-ldl",
+            "-o",
+            "libSTNative.so",
+        ]
+    )
+    result = subprocess.run(
+        cmd,
+        cwd=folder,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=240,
+        check=False,
+    )
+    if result.returncode:
+        raise ValueError(result.stderr[:4400])
+    return swift_modules
+
+
+def fingerprints():
+    return {str(f.relative_to(ROOT)): sha256(f) for f in ROOT.rglob("*") if f.is_file()}
