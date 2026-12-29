@@ -1,6 +1,7 @@
 """Execute reviewed Swift sources with Foundation and a portable subset of view APIs."""
 
 import argparse
+import os
 import shutil
 import hashlib
 import json
@@ -19,30 +20,144 @@ import source_art
 BRIDGE = Path(__file__).with_name("PortableViews.swift")
 
 
-def sources(repo, paths):
-    chunks = [BRIDGE.read_text()]
+NODES = BRIDGE.with_name("PortableNodes.swift")
+
+
+def sources(repo, paths, modules=False):
+    chunks = [] if modules else [BRIDGE.read_text(), NODES.read_text()]
     hashes = {}
     for path in paths:
         if not path.endswith(".swift") or path in hashes:
             raise ValueError(f"Expected a distinct Swift file: {path}")
         content = repo.read(path)
         hashes[path] = repo.blobs[path][0]
+        if modules:
+            continue
         # Never erase unresolved framework imports.
         chunks.append(
-            re.sub(r"(?m)^[ \t]*import (UIKit|CoreGraphics)[ \t]*$", "", content)
+            re.sub(
+                r"(?m)^[ \t]*import (UIKit|CoreGraphics|AsyncDisplayKit)[ \t]*$",
+                "",
+                content,
+            )
         )
     return "\n".join(chunks), hashes
 
 
-def execute(program, folder):
+def lower_controls(program):
+    """Translate simple no-argument self selectors in a reviewed Swift host."""
+    program = re.sub(
+        r"(?m)^(\s*)@objc[ \t]+((?:private |public |fileprivate |internal )?func \w+\(\)\s*\{)",
+        r"\1\2",
+        program,
+    )
+    return re.sub(
+        r"(?m)^([ \t]*[\w.]+)\.addTarget\(self,\s*action:\s*#selector\(self\.(\w+)\),\s*for:\s*(\.\w+)\)[ \t]*$",
+        r"\1.addAction(UIAction { [weak self] _ in self?.\2() }, for: \3)",
+        program,
+    )
+
+
+def compile_modules(swift, folder, env, inputs, lower):
+    """Build two compatibility libraries and link unmerged project files on Linux."""
+    if sys.platform != "linux":
+        raise ValueError("The module linker requires Linux")
+    flags = [swift, "--driver-mode=swiftc", "-j", "1", "-I", ".", "-L", "."]
+    gcc = Path.home() / ".local/opt/showtime-swift/gcc/usr"
+    if gcc.is_dir():
+        flags.extend(["-Xclang-linker", "--gcc-toolchain=" + str(gcc)])
+
+    def compile(*args):
+        process = subprocess.run(
+            flags + list(args),
+            cwd=folder,
+            env=env,
+            capture_output=True,
+            timeout=180,
+            text=True,
+        )
+        if process.returncode:
+            raise ValueError(process.stderr[:3600] or "Swift linking failed")
+
+    libs = []
+    for module, path in (("UIKit", BRIDGE), ("AsyncDisplayKit", NODES)):
+        compile(
+            "-D",
+            "ST_SEPARATE_MODULES",
+            "-enable-testing",
+            "-emit-module",
+            "-emit-library",
+            "-module-name",
+            module,
+            str(path.resolve()),
+            *libs,
+            "-o",
+            f"lib{module}.so",
+        )
+        libs.append("-l" + module)
+    for module, files in inputs.items():
+        paths = []
+        for index, content in enumerate(files):
+            path = folder / f"{module}_{index}.swift"
+            body = lower_controls(content) if lower else content
+            path.write_text(
+                "@testable import UIKit\n@testable import AsyncDisplayKit\n" + body
+            )
+            paths.append(path.name)
+        if module == "AppHost":
+            compile(
+                "-module-name", module, *paths, "main.swift", *libs, "-o", "run-host"
+            )
+        else:
+            compile(
+                "-enable-testing",
+                "-emit-module",
+                "-emit-library",
+                "-module-name",
+                module,
+                *paths,
+                *libs,
+                "-o",
+                f"lib{module}.so",
+            )
+            libs.append("-l" + module)
+    env["LD_LIBRARY_PATH"] = str(folder) + (
+        ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else ""
+    )
+    return [str(folder / "run-host")]
+
+
+def execute(program, folder, scale=3, fonts=None, module_inputs=None, lower=False):
+    if not (folder / "metrics.json").exists():
+        save_json(
+            folder / "metrics.json",
+            [scale, str(source_art.FONT.resolve()), fonts or {}],
+        )
+    env = dict(
+        os.environ,
+        ST_PYTHON=sys.executable,
+        ST_METRICS=str(BRIDGE.with_name("swift_metrics.py").resolve()),
+    )
     script = folder / "main.swift"
+    if module_inputs is not None:
+        program = "@testable import UIKit\n@testable import AsyncDisplayKit\n" + program
     script.write_text(program)
     # This is real program execution. The caller must review source and use isolation.
     swift = shutil.which("swift") or str(
         Path.home() / ".local/opt/showtime-swift/bin/swift"
     )
+    command = (
+        [swift, str(script)]
+        if module_inputs is None
+        else compile_modules(swift, folder, env, module_inputs, lower)
+    )
     result = subprocess.run(
-        [swift, str(script)], cwd=folder, capture_output=True, timeout=150, text=True
+        command,
+        cwd=folder,
+        env=env,
+        capture_output=True,
+        timeout=150,
+        text=True,
     )
     if result.returncode:
         raise ValueError(result.stderr[:2500] or f"Swift exited {result.returncode}")
@@ -116,6 +231,13 @@ def draw(tree, scale, repo, assets, fonts, used):
                     im = source_art.decode(data, suffix, size)
                 else:
                     raise ValueError("Vector images require scaleAspectFit")
+                if "tint" in node:
+                    color = rgba(node["tint"])
+                    tinted = Image.new("RGBA", im.size, color)
+                    tinted.putalpha(
+                        ImageChops.multiply(im.getchannel("A"), tinted.getchannel("A"))
+                    )
+                    im = tinted
                 surface.alpha_composite(
                     im, ((width - im.width) // 2, (height - im.height) // 2)
                 )
@@ -138,6 +260,7 @@ def draw(tree, scale, repo, assets, fonts, used):
                     used["fallback:Inter"] = sha256(source_art.FONT)
                 anchor, offset = {
                     "left": ("lm", 0),
+                    "natural": ("lm", 0),
                     "center": ("mm", width / 2),
                     "right": ("rm", width),
                 }[node["alignment"]]
@@ -149,8 +272,9 @@ def draw(tree, scale, repo, assets, fonts, used):
                     fill=rgba(node["color"]),
                 )
             canvas.alpha_composite(surface, (left, top))
+        ox, oy = node.get("origin", (0, 0))
         for child in node["children"]:
-            paint(child, pos, depth + 1)
+            paint(child, (pos[0] - ox, pos[1] - oy), depth + 1)
         if min(width, height) > 0 and node["border"] > 0 and "stroke" in node:
             border = Image.new("RGBA", size)
             ImageDraw.Draw(border).rounded_rectangle(
@@ -180,28 +304,71 @@ def draw(tree, scale, repo, assets, fonts, used):
     return canvas
 
 
-def probe(repo, spec, driver, out):
-    """Call real, reviewed layout functions without painting any UI."""
-    source, hashes = sources(repo, spec["sources"])
+def declarations(content):
+    """Use the Swift parser to find top-level types. Ignore nested types."""
+    swift = shutil.which("swift") or str(
+        Path.home() / ".local/opt/showtime-swift/bin/swift"
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "Types.swift").write_text(content)
+        result = subprocess.run(
+            [swift, "--driver-mode=swiftc", "-dump-parse", "Types.swift"],
+            cwd=folder,
+            capture_output=True,
+            timeout=90,
+            text=True,
+        )
+    if result.returncode:
+        raise ValueError(result.stderr[:1600])
+    found = {}
+    pattern = r'(?m)^  \((?:class|struct|enum|protocol)_decl [^\n]*?range=\[Types.swift:(\d+):\d+ - line:(\d+):\d+\] "([^"]+)"'
+    for start, end, name in re.findall(pattern, result.stdout + result.stderr):
+        found.setdefault(name, []).append((int(start), int(end)))
+    return found
+
+
+def harness(repo, spec, driver, modules=False):
+    source, hashes = sources(repo, spec["sources"], modules)
     fragments = []
+    cache = {}
 
     def include(match):
         path = match[1]
-        lines = repo.read(path).splitlines()
-        start, end = int(match[2]), int(match[3])
+        content = repo.read(path)
+        lines = content.splitlines()
+        if match[4]:
+            if path not in cache:
+                cache[path] = declarations(content)
+            candidates = cache[path].get(match[4], [])
+            if len(candidates) != 1:
+                raise ValueError(f"Expected a single top-level type for {match[0]}")
+            start, end = candidates[0]
+            if start > 1 and lines[start - 2].strip().startswith("@"):
+                raise ValueError(
+                    "Include preceding attributes explicitly using a line range"
+                )
+        else:
+            start, end = int(match[2]), int(match[3])
         if not path.endswith(".swift") or not 1 <= start <= end <= len(lines):
             raise ValueError(f"Bad Swift range: {match[0]}")
         hashes[path] = repo.blobs[path][0]
-        fragments.append(dict(path=path, start=start, end=end))
+        fragments.append(dict(path=path, start=start, end=end, declaration=match[4]))
         return "\n".join(lines[start - 1 : end])
 
     body = re.sub(
-        r"(?m)^ *// @source (.+?\.swift):(\d+)-(\d+)$", include, driver.read_text()
+        r"(?m)^ *// @source (.+?\.swift):(?:(\d+)-(\d+)|([A-Za-z_]\w*))$",
+        include,
+        driver.read_text(),
     )
-    if not hashes:
+    if not hashes and not (modules and spec.get("libraries")):
         raise ValueError("Select code from the pinned checkout")
+    return source + "\n" + body, hashes, fragments
+
+
+def probe(repo, spec, driver, out):
+    program, hashes, fragments = harness(repo, spec, driver)
     with tempfile.TemporaryDirectory() as tmp:
-        result = execute(source + "\n" + body + emit("stResult"), Path(tmp))
+        result = execute(program + emit("stResult"), Path(tmp))
     if out.exists():
         raise ValueError("Use a new report")
     save_json(
@@ -217,7 +384,7 @@ def probe(repo, spec, driver, out):
     )
 
 
-def render(repo, spec, out):
+def render(repo, spec, out, host=None, modules=False):
     if out.exists():
         raise ValueError("Choose a fresh output directory")
     w, h = spec["viewport"]
@@ -228,46 +395,109 @@ def render(repo, spec, out):
         or scale > 4
     ):
         raise ValueError("Use integer dimensions up to 6 MP")
-    source, hashes = sources(repo, spec["sources"])
-    roots = spec.get("roots")
-    if roots is None:
-        # Only instantiate direct subclasses found in the selected project files.
-        roots = re.findall(
-            r"(?m)^[ \t]*(?:(?:public|final|internal|open|private|fileprivate)\s+)*class\s+(\w+)\s*:\s*(?:UIViewController|UIView|UILabel|UIImageView)\b",
-            source[len(BRIDGE.read_text()) :],
-        )
-    if (
-        not isinstance(roots, list)
-        or not roots
-        or len(roots) != len(set(roots))
-        or not all(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name) for name in roots)
-    ):
-        raise ValueError("Use named view classes")
-    lines = ["var stFrames: [String:Any] = [:]"]
-    for name in roots:
-        kind = re.search(
-            r"\bclass\s+"
-            + name
-            + r"\s*:\s*(UIViewController|UIView|UILabel|UIImageView)\b",
-            source,
-        )
-        if not kind:
-            raise ValueError(
-                f"{name}: expected a direct supported view or controller subclass"
+    metadata = {}
+    if spec.get("libraries") and not (modules and host):
+        raise ValueError("Project libraries require --host and --modules")
+    if host:
+        source, hashes, fragments = harness(repo, spec, host, modules)
+        metadata = dict(harness=sha256(host), fragments=fragments)
+        lines = []
+    else:
+        source, hashes = sources(repo, spec["sources"])
+        roots = spec.get("roots")
+        if roots is None:
+            # Only instantiate direct subclasses found in the selected project files.
+            roots = re.findall(
+                r"(?m)^[ \t]*(?:(?:public|final|internal|open|private|fileprivate)\s+)*class\s+(\w+)\s*:\s*(?:UIViewController|UIView|UILabel|UIImageView|UIScrollView|ASDisplayNode|ASImageNode|ASScrollNode)\b",
+                source[len(BRIDGE.read_text()) + len(NODES.read_text()) + 1 :],
             )
-        init = (
-            ""
-            if kind[1] == "UIViewController"
-            else f"frame: CGRect(x:0,y:0,width:{w},height:{h})"
-        )
-        lines.append(
-            f'stFrames["{name}"] = stRender({name}({init}), width:{w}, height:{h})'
-        )
+        if (
+            not isinstance(roots, list)
+            or not roots
+            or len(roots) != len(set(roots))
+            or not all(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name) for name in roots)
+        ):
+            raise ValueError("Use named view classes")
+        lines = ["var stFrames: [String:Any] = [:]"]
+        for name in roots:
+            kind = re.search(
+                r"\bclass\s+"
+                + name
+                + r"\s*:\s*(UIViewController|UIView|UILabel|UIImageView|UIScrollView|ASDisplayNode|ASImageNode|ASScrollNode)\b",
+                source,
+            )
+            if not kind:
+                raise ValueError(
+                    f"{name}: expected a direct supported view or controller subclass"
+                )
+            init = (
+                ""
+                if kind[1] == "UIViewController" or kind[1].startswith("AS")
+                else f"frame: CGRect(x:0,y:0,width:{w},height:{h})"
+            )
+            lines.append(
+                f'stFrames["{name}"] = stRender({name}({init}), width:{w}, height:{h})'
+            )
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         folder = Path(tmp).resolve()
-        trees = execute(source + "\n" + "\n".join(lines) + emit("stFrames"), folder)
         used = {}
+        fonts = {}
+        for idx, (weight, path) in enumerate(spec.get("fonts", {}).items()):
+            data = source_art.blob(repo, path)
+            dest = folder / f"font-{idx}.ttf"
+            dest.write_bytes(data)
+            fonts[weight] = str(dest)
+            used[path] = hashlib.sha256(data).hexdigest()
+        program = source + "\n" + "\n".join(lines)
+        if host and spec.get("lowerControls", False):
+            program = lower_controls(program)
+            metadata["lowerControls"] = True
+        if host:
+            inputs = None
+            if modules:
+                libraries = spec.get("libraries", {})
+                inputs = {}
+                for module, files in libraries.items():
+                    if not re.fullmatch(r"[A-Za-z_]\w*", module) or module in (
+                        "UIKit",
+                        "AsyncDisplayKit",
+                        "AppHost",
+                        "Swift",
+                        "Foundation",
+                    ):
+                        raise ValueError(f"Invalid project module {module}")
+                    if not isinstance(files, list) or not files:
+                        raise ValueError(f"Expected sources for {module}")
+                    _, ids = sources(repo, files, modules=True)
+                    hashes.update(ids)
+                    inputs[module] = [repo.read(path) for path in files]
+                metadata["libraries"] = libraries
+                inputs["AppHost"] = [repo.read(path) for path in spec["sources"]]
+            samples = execute(
+                program + emit("stSamples"),
+                folder,
+                scale,
+                fonts,
+                inputs,
+                spec.get("lowerControls", False),
+            )
+            metadata["separateModules"] = modules
+            if (folder / "observations.json").is_file():
+                metadata["observations"] = json.loads(
+                    (folder / "observations.json").read_text()
+                )
+            trees = {}
+            for sample in samples:
+                name = sample["name"]
+                if not re.fullmatch(r"[a-zA-Z0-9_-]+", name) or name in trees:
+                    raise ValueError("Provide unique sample names")
+                trees[name] = sample["tree"]
+            roots = list(trees)
+            if not roots:
+                raise ValueError("Call stSample in the host")
+        else:
+            trees = execute(program + emit("stFrames"), folder, scale, fonts)
         hashes_png = {}
         for name in roots:
             image = draw(
@@ -290,6 +520,9 @@ def render(repo, spec, out):
                 images=hashes_png,
                 scale=scale,
                 bridge=sha256(BRIDGE),
+                nodes=sha256(NODES),
+                metrics=sha256(BRIDGE.with_name("swift_metrics.py")),
+                **metadata,
                 fidelity="Swift source with portable views, UIKit parity unverified",
             ),
         )
@@ -325,13 +558,25 @@ def main():
     parser.add_argument(
         "--probe", type=Path, help="Reviewed Swift harness defining stResult"
     )
+    parser.add_argument(
+        "--host", type=Path, help="Reviewed Swift component host calling stSample"
+    )
+    parser.add_argument(
+        "--modules",
+        action="store_true",
+        help="Linux: link separate Swift sources and compatibility modules with --host",
+    )
     args = parser.parse_args()
+    if args.modules and not args.host:
+        parser.error("--modules requires --host")
+    if args.host and args.probe:
+        parser.error("Choose either --host or --probe")
     spec = json.loads(args.spec.read_text())
     repo = Checkout(args.checkout, spec["repository"], spec["revision"])
     if args.probe:
         probe(repo, spec, args.probe, args.out)
     else:
-        render(repo, spec, args.out)
+        render(repo, spec, args.out, args.host, args.modules)
 
 
 if __name__ == "__main__":

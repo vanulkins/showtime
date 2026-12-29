@@ -125,3 +125,99 @@ class SwiftCPU(unittest.TestCase):
             plan["ui"]["require_app_frames"] = True
             with self.assertRaisesRegex(ValueError, "independent"):
                 check_ui(plan, out, Scene(plan, out))
+
+    @unittest.skipUnless(
+        shutil.which("swift")
+        or (Path.home() / ".local/opt/showtime-swift/bin/swift").exists(),
+        "optional Swift toolchain",
+    )
+    def test_existing_controls_in_scrolled_nodes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            url = "https://example.org/ui"
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(root), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            git("remote", "add", "origin", url)
+            (root / "Library.swift").write_text("""
+import UIKit
+import AsyncDisplayKit
+public final class Container: ASDisplayNode {
+    public override func layout() { self.clipsToBounds = true }
+}
+""")
+            (root / "Screen.swift").write_text("""
+import UIKit
+final class Control: UIButton {
+    func setup() {
+        self.addTarget(self, action: #selector(self.change), for: .touchUpInside)
+    }
+    @objc private func change() { backgroundColor = .green }
+}
+""")
+            git("add", ".")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "Source",
+            )
+            host = root / "Host.swift"
+            host.write_text("""
+#if os(Linux)
+import Widgets
+#endif
+// @source Screen.swift:Control
+final class Gate: UITextFieldDelegate {
+    func textField(_ field:UITextField,shouldChangeCharactersIn range:NSRange,replacementString s:String)->Bool { s != "x" }
+}
+let field = UITextField()
+let gate = Gate()
+field.delegate = gate
+field.insertText("x")
+field.insertText("A")
+precondition(field.text=="A")
+let root = Container()
+root.frame = CGRect(x:0,y:0,width:100,height:218)
+root.backgroundColor = .white
+let scroll = ASScrollNode()
+scroll.frame = CGRect(x:10,y:15,width:70,height:60)
+root.addSubnode(scroll)
+scroll.scrollView.contentOffset=CGPoint(x:0,y:40)
+let button=Control(frame:CGRect(x:0,y:40,width:60,height:50))
+button.setup()
+button.backgroundColor = .red
+scroll.view.addSubview(button)
+let label=UILabel()
+label.text="Label"
+label.sizeToFit()
+precondition(label.bounds.width>10)
+stSample("start",root)
+precondition(!root.view.stTap(CGPoint(x:20,y:90)))
+precondition(root.view.stTap(CGPoint(x:20,y:25)))
+stSample("finish",root)
+""")
+            modules = sys.platform == "linux"
+            spec = dict(
+                app="UI",
+                repository=url,
+                viewport=[100, 218],
+                scale=1,
+                sources=[] if modules else ["Library.swift"],
+                lowerControls=True,
+            )
+            if modules:
+                spec["libraries"] = {"Widgets": ["Library.swift"]}
+            repo = swift_cpu.Checkout(root, url, git("rev-parse", "HEAD"))
+            swift_cpu.render(repo, spec, root / "run", host, modules)
+            for name, color in [("start", (255, 0, 0)), ("finish", (0, 255, 0))]:
+                with Image.open(root / "run/ui-sources" / (name + ".png")) as img:
+                    self.assertEqual(img.getpixel((20, 25))[:3], color)
+                    self.assertEqual(img.getpixel((20, 90))[:3], (255, 255, 255))
