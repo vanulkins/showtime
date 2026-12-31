@@ -563,10 +563,11 @@ def objc_sources(node):
         "include": includes,
         "imports": imports,
         "imageInitializers": True,
+        "autoExport": True,
     }
 
 
-def inspect_swift(tree, files):
+def inspect_swift(tree, files, slices=None):
     """Walk Swift statements for literal images and imports, without evaluating them."""
     if not files:
         return {}, []
@@ -579,6 +580,12 @@ def inspect_swift(tree, files):
         binary = swift_sources.build(swift, Path(work), os.environ)
         for start in range(0, len(files), 20):
             pairs = list(tree.read(files[start : start + 20], limit=16 * 1024 * 1024))
+            if slices:
+                import swift_focus
+
+                pairs = [
+                    (p, swift_focus.apply(p, src, slices.get(p))) for p, src in pairs
+                ]
             info = swift_sources.inspect(binary, [s for _, s in pairs], os.environ)
             for index, (p, _) in enumerate(pairs):
                 item = info[index]
@@ -596,6 +603,9 @@ def plan(
     images=(),
     build="auto",
     inspect="entry",
+    focus=(),
+    complete=(),
+    inputs=(),
 ):
     tree = Tree(repo)
     graph = Graph(tree, build)
@@ -636,6 +646,33 @@ def plan(
                 )
         if not paths and not cfiles:
             issues.append(node.label + ": no sources resolved")
+    slices = {}
+    selection = None
+    if inputs and not focus:
+        raise ValueError(
+            "Select entry declarations with --focus before narrowing inputs"
+        )
+    if focus:
+        import swift_focus
+
+        libraries, native, slices, selection = swift_focus.reduce_graph(
+            tree,
+            graph,
+            roots,
+            entries,
+            libraries,
+            native,
+            focus,
+            complete,
+            FRAMEWORKS,
+            inputs,
+        )
+        selected_names = set(libraries) | set(native)
+        selected_labels = {seen[name] for name in selected_names}
+        selection["graphIssues"] = issues
+        issues = [
+            v for v in issues if any(v.startswith(key + ":") for key in selected_labels)
+        ]
     inspect_files = []
     if inspect == "all":
         inspect_files = [p for paths in libraries.values() for p in paths]
@@ -648,7 +685,10 @@ def plan(
                 for p in graph.targets[key].files
                 if p.endswith(".swift")
             ]
-    scanned, imports = inspect_swift(tree, inspect_files)
+    if focus:
+        selected_paths = {path for files in libraries.values() for path in files}
+        inspect_files = [p for p in inspect_files if p in selected_paths]
+    scanned, imports = inspect_swift(tree, inspect_files, slices)
     resources = set(images)
     for path, item in scanned.items():
         resources.update(item["resources"])
@@ -686,6 +726,7 @@ def plan(
         "sources": [],
         "libraries": libraries,
         "objectiveC": native,
+        **({"slices": slices, "selection": selection} if selection else {}),
         "assets": assets,
         "assetScales": ratios,
         "appearance": style,
@@ -715,11 +756,38 @@ def main():
         "--build", choices=("auto", "swiftpm", "bazel", "xcode"), default="auto"
     )
     parser.add_argument("--inspect", choices=("none", "entry", "all"), default="entry")
+    parser.add_argument(
+        "--focus",
+        action="append",
+        nargs="?",
+        const="*",
+        default=[],
+        help="Compile a named declaration and its dependencies, or the entry file when omitted",
+    )
+    parser.add_argument(
+        "--input",
+        action="append",
+        default=[],
+        help="Narrow a value factory: Module.Record=factory[:field,field]",
+    )
+    parser.add_argument(
+        "--complete",
+        action="append",
+        default=[],
+        help="Keep a reachable Swift library and its dependencies whole",
+    )
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        help="Private directory for parsed declarations and compiled libraries",
+    )
     parser.add_argument("--asset", action="append", default=[])
     parser.add_argument("--appearance", choices=("light", "dark"), default="light")
     parser.add_argument("--viewport", type=int, nargs=2, default=(393, 852))
     parser.add_argument("--scale", type=int, choices=(1, 2, 3, 4), default=3)
     args = parser.parse_args()
+    if args.cache:
+        os.environ["SHOWTIME_SWIFT_CACHE"] = str(args.cache.expanduser().resolve())
     try:
         if args.out.exists():
             raise ValueError("Choose a new plan path")
@@ -735,6 +803,9 @@ def main():
             args.asset,
             args.build,
             args.inspect,
+            args.focus,
+            args.complete,
+            args.input,
         )
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with args.out.open("x") as f:
@@ -747,6 +818,14 @@ def main():
                     "swift": len(data["libraries"]),
                     "native": len(data["objectiveC"]),
                     "assets": len(data["assets"]),
+                    **(
+                        {
+                            "selectedFiles": data["selection"]["selectedFiles"],
+                            "allFiles": data["selection"]["allFiles"],
+                        }
+                        if args.focus
+                        else {}
+                    ),
                     "unresolved": len(data["resolution"]["unresolved"]),
                 }
             )

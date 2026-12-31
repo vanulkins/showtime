@@ -31,6 +31,7 @@ public struct UIAccessibilityTraits: OptionSet {
     public static let notEnabled = Self(rawValue:256)
     public static let adjustable = Self(rawValue:4096)
     public static let header = Self(rawValue:65536)
+    public static let toggleButton = Self(rawValue:1<<53)
 }
 open class UIAccessibilityElement: NSObject {
     public weak var accessibilityContainer: AnyObject?
@@ -39,6 +40,9 @@ open class UIAccessibilityElement: NSObject {
     public var accessibilityFrame = CGRect.zero
     public var accessibilityTraits: UIAccessibilityTraits = []
     public var accessibilityLabel: String?
+    public var accessibilityValue:String?
+    public var accessibilityHint:String?
+    public var accessibilityIdentifier:String?
 }
 public struct NSUnderlineStyle: OptionSet {
     public let rawValue:Int
@@ -236,6 +240,9 @@ public final class UIBezierPath {
     public init(cgPath:CGPath) { path.addPath(cgPath) }
     public func move(to p:CGPoint) { path.move(to:p) }
     public func addLine(to p:CGPoint) { path.addLine(to:p) }
+    public func addArc(withCenter p:CGPoint,radius:CGFloat,startAngle a:CGFloat,endAngle b:CGFloat,clockwise:Bool) {
+        path.addArc(center:p,radius:radius,startAngle:a,endAngle:b,clockwise:!clockwise)
+    }
     public func addCurve(to p:CGPoint,controlPoint1 a:CGPoint,controlPoint2 b:CGPoint) { path.addCurve(to:p,control1:a,control2:b) }
     public func close() { path.closeSubpath() }
     public func fill() { guard let ctx = UIGraphicsGetCurrentContext() else { return }; ctx.addPath(path); ctx.fillPath() }
@@ -245,7 +252,8 @@ public final class UIBezierPath {
 
 extension UIView {
     func stRasterized() -> Data? { stRasterized(layer.stPresentation()) }
-    func stRasterized(_ layer:CALayer) -> Data? {
+    func stRasterized(_ layer:CALayer) -> Data? { stContent(layer)?.pngData() }
+    func stContent(_ layer:CALayer) -> CGImage? {
         let bounds=layer.bounds, alpha=layer.opacity, isHidden=layer.isHidden
         let scale = UIScreen.main.scale
         guard !isHidden, alpha > 0, !bounds.isEmpty else { return nil }
@@ -266,7 +274,7 @@ extension UIView {
                 picture = picture.resizableImage(withCapInsets:caps)
             }
             picture.draw(in:bounds)
-            if let tint = layer.layerTintColor {
+            if let tint = layer.stLayerTintColor {
                 ctx.saveGState()
                 ctx.setBlendMode(.sourceIn)
                 ctx.setFillColor(tint)
@@ -278,7 +286,7 @@ extension UIView {
         draw(bounds)
         stOwner?.stDraw(bounds)
         if let image = (self as? UIImageView)?.image, image.name.isEmpty { image.draw(in:bounds) }
-        return ctx.hasDrawing ? ctx.makeImage()?.pngData() : nil
+        return ctx.hasDrawing ? ctx.makeImage() : nil
     }
 }
 
@@ -393,4 +401,93 @@ open class UIAccessibilityCustomAction:NSObject {
         self.init(name:name) { action in st.action.send(to:st.target,sender:action) }
     }
     @discardableResult public func perform()->Bool { handler(self) }
+}
+
+public extension UIColor {
+    convenience init(hue:CGFloat,saturation:CGFloat,brightness:CGFloat,alpha:CGFloat) {
+        let h=(hue-floor(hue))*6
+        let n=Int(floor(h)),f=h-CGFloat(n),v=brightness
+        let p=v*(1-saturation),q=v*(1-saturation*f),t=v*(1-saturation*(1-f))
+        let components:[(CGFloat,CGFloat,CGFloat)]=[(v,t,p),(q,v,p),(p,v,t),(p,q,v),(t,p,v),(v,p,q)]
+        let (r,g,b)=components[n%6]
+        self.init(red:r,green:g,blue:b,alpha:alpha)
+    }
+    @discardableResult func getHue(_ h:UnsafeMutablePointer<CGFloat>?,saturation s:UnsafeMutablePointer<CGFloat>?,
+                 brightness v:UnsafeMutablePointer<CGFloat>?,alpha a:UnsafeMutablePointer<CGFloat>?)->Bool {
+        let r=rgba[0],g=rgba[1],b=rgba[2]
+        let top=max(r,g,b),delta=top-min(r,g,b)
+        var hue:CGFloat=0
+        if delta>0 {
+            if top==r { hue=(g-b)/delta }
+            else if top==g { hue=2+(b-r)/delta }
+            else { hue=4+(r-g)/delta }
+            if hue<0 { hue+=6 }
+        }
+        h?.pointee=hue/6
+        s?.pointee=top>0 ? delta/top:0
+        v?.pointee=top
+        a?.pointee=rgba[3]
+        return true
+    }
+}
+
+public extension CALayer {
+    private var stLocalMatrix:CGAffineTransform {
+        let x=bounds.minX+bounds.width*anchorPoint.x,y=bounds.minY+bounds.height*anchorPoint.y
+        return CGAffineTransform(translationX:-x,y:-y).concatenating(affineTransform())
+            .concatenating(CGAffineTransform(translationX:position.x,y:position.y))
+    }
+    private var stGlobalMatrix:CGAffineTransform {
+        guard let parent=superlayer else { return stLocalMatrix }
+        let pivot=CGPoint(x:parent.bounds.minX+parent.bounds.width*parent.anchorPoint.x,
+                          y:parent.bounds.minY+parent.bounds.height*parent.anchorPoint.y)
+        let sub=CATransform3DGetAffineTransform(parent.sublayerTransform)
+        return stLocalMatrix.concatenating(CGAffineTransform(translationX:-pivot.x,y:-pivot.y))
+            .concatenating(sub).concatenating(CGAffineTransform(translationX:pivot.x,y:pivot.y))
+            .concatenating(parent.stGlobalMatrix)
+    }
+    func convert(_ point:CGPoint,to other:CALayer?)->CGPoint {
+        point.applying(stGlobalMatrix.concatenating(other?.stGlobalMatrix.inverted() ?? .identity))
+    }
+    func convert(_ point:CGPoint,from other:CALayer?)->CGPoint {
+        point.applying((other?.stGlobalMatrix ?? .identity).concatenating(stGlobalMatrix.inverted()))
+    }
+    func convert(_ r:CGRect,to other:CALayer?)->CGRect {
+        r.applying(stGlobalMatrix.concatenating(other?.stGlobalMatrix.inverted() ?? .identity))
+    }
+    func convert(_ r:CGRect,from other:CALayer?)->CGRect {
+        r.applying((other?.stGlobalMatrix ?? .identity).concatenating(stGlobalMatrix.inverted()))
+    }
+    func render(in context:CGContext) { stRender(context,1) }
+    private func stRender(_ ctx:CGContext,_ parentAlpha:CGFloat) {
+        guard !isHidden,opacity>0 else { return }
+        let alpha=CGFloat(opacity)*parentAlpha
+        displayIfNeeded()
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setAlpha(alpha)
+        let outline=CGPath(roundedRect:bounds,cornerWidth:cornerRadius,cornerHeight:cornerRadius,transform:nil)
+        if masksToBounds { ctx.addPath(outline);ctx.clip() }
+        if let backgroundColor { ctx.setFillColor(backgroundColor); ctx.addPath(outline); ctx.fillPath() }
+        let owner=stView ?? UIView()
+        if let image=owner.stContent(self) {
+            ctx.saveGState()
+            ctx.translateBy(x:0,y:bounds.minY+bounds.maxY)
+            ctx.scaleBy(x:1,y:-1)
+            ctx.draw(image,in:bounds)
+            ctx.restoreGState()
+        }
+        for item in children.sorted(by:{ $0.zPosition<$1.zPosition }) {
+            ctx.saveGState()
+            ctx.concatenate(item.stLocalMatrix)
+            item.stRender(ctx,alpha)
+            ctx.restoreGState()
+        }
+        if let borderColor,borderWidth>0 {
+            ctx.addPath(outline)
+            ctx.setLineWidth(borderWidth)
+            ctx.setStrokeColor(borderColor)
+            ctx.strokePath()
+        }
+    }
 }

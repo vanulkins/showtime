@@ -64,6 +64,31 @@ open class ASDisplayNode: STBackingNode, Hashable, STAssociated {
     }
     public func convert(_ point:CGPoint,to node:ASDisplayNode?) -> CGPoint { view.convert(point,to:node?.view) }
     public func convert(_ point:CGPoint,from node:ASDisplayNode?) -> CGPoint { view.convert(point,from:node?.view) }
+    public func convert(_ rect:CGRect,to node:ASDisplayNode?) -> CGRect { view.convert(rect,to:node?.view) }
+    public func convert(_ rect:CGRect,from node:ASDisplayNode?) -> CGRect { view.convert(rect,from:node?.view) }
+    public var subnodeTransform:CATransform3D { get { layer.sublayerTransform } set { layer.sublayerTransform=newValue } }
+    public var isExclusiveTouch:Bool { get { view.isExclusiveTouch } set { view.isExclusiveTouch=newValue } }
+    public var tintColor:UIColor? { get { view.tintColor } set { view.tintColor=newValue } }
+    private var onLoad:((ASDisplayNode)->Void)?
+    public convenience init(viewBlock:@escaping ()->UIView,didLoad:((ASDisplayNode)->Void)?) {
+        self.init(viewBlock:viewBlock)
+        self.onLoad=didLoad
+    }
+    public var accessibilityIdentifier:String?
+    open var accessibilityElements:[Any]?
+    open var accessibilityElementsHidden=false
+    public var calculatedSize:CGSize { measuredSize ?? bounds.size }
+    private var measuredSize:CGSize?
+    @discardableResult public func measure(_ constrainedSize:CGSize)->CGSize {
+        let size=calculateSizeThatFits(constrainedSize)
+        measuredSize=size
+        return size
+    }
+    public func recursivelyEnsureDisplaySynchronously(_ synchronously:Bool) {
+        view.layoutIfNeeded()
+        layer.displayIfNeeded()
+        for child in children { child.recursivelyEnsureDisplaySynchronously(synchronously) }
+    }
     public var isAccessibilityElement = false
     public var accessibilityUsesViewElements=false
     public var isAccessibilityContainer=false
@@ -101,12 +126,16 @@ open class ASDisplayNode: STBackingNode, Hashable, STAssociated {
     public func setNeedsDisplay() { view.setNeedsDisplay() }
     #endif
     var isNodeLoaded: Bool { backing != nil }
-    public var view: UIView {
+    open var view: UIView {
         if let v = backing { return v }
         let v = make()
         backing = v
         v.stOwner = self
         didLoad()
+        #if ST_GRAPHICS
+        onLoad?(self)
+        onLoad=nil
+        #endif
         return v
     }
     var frame: CGRect { get { view.frame } set { view.frame = newValue } }
@@ -155,7 +184,12 @@ open class ASDisplayNode: STBackingNode, Hashable, STAssociated {
         supernode = nil
         backing?.removeFromSuperview()
     }
-    public func invalidateCalculatedLayout() { setNeedsLayout() }
+    public func invalidateCalculatedLayout() {
+        #if ST_GRAPHICS
+        measuredSize=nil
+        #endif
+        setNeedsLayout()
+    }
     public func setNeedsLayout() { view.setNeedsLayout() }
     func layoutIfNeeded() { view.layoutIfNeeded() }
 }
@@ -166,9 +200,16 @@ class ASImageNode: ASDisplayNode {
         set { (view as! UIImageView).image = newValue }
     }
 }
-class ASScrollNode: ASDisplayNode {
-    override init() { super.init(viewBlock: { UIScrollView() }) }
-    var scrollView: UIScrollView { view as! UIScrollView }
+open class ASScrollNode: ASDisplayNode {
+    public override init() { super.init(viewBlock: { UIScrollView() }) }
+    public override var view:UIScrollView { super.view as! UIScrollView }
+    public var scrollView: UIScrollView { view }
+    #if ST_GRAPHICS
+    public var canCancelAllTouchesInViews:Bool {
+        get { view.canCancelContentTouches }
+        set { view.canCancelContentTouches=newValue }
+    }
+    #endif
 }
 
 public extension UIView {
@@ -208,5 +249,28 @@ public func ASDisplayNodeSetResizableContents(_ layer:CALayer,_ image:UIImage?) 
     layer.contentsCenter = CGRect(x:edges.left/size.width,y:edges.top/size.height,
         width:max(0,size.width-edges.left-edges.right)/size.width,
         height:max(0,size.height-edges.top-edges.bottom)/size.height)
+}
+#endif
+
+#if ST_GRAPHICS
+public func ASIsCGPositionValidForLayout(_ value:CGPoint)->Bool { value.x.isFinite && value.y.isFinite }
+public func ASIsCGRectValidForLayout(_ value:CGRect)->Bool {
+    ASIsCGPositionValidForLayout(value.origin) && value.size.width.isFinite && value.size.height.isFinite && value.size.width>=0 && value.size.height>=0
+}
+public func ASPerformMainThreadDeallocation(_ reference:inout AnyObject?) {
+    if Thread.isMainThread { reference=nil; return }
+    let item=reference
+    reference=nil
+    DispatchQueue.main.async { withExtendedLifetime(item) {} }
+}
+public func ASDisplayNodeCachedAccessibilityElements(_ root:ASDisplayNode?) -> [Any]? {
+    guard let root,!root.accessibilityElementsHidden,!root.accessibilityUsesViewElements else { return nil }
+    if let explicit=root.accessibilityElements { return explicit }
+    var collected=[Any]()
+    for node in root.subnodes ?? [] where !node.accessibilityElementsHidden && !node.isHidden && node.alpha>0 {
+        if node.isAccessibilityElement { collected.append(node) }
+        else { collected.append(contentsOf:ASDisplayNodeCachedAccessibilityElements(node) ?? []) }
+    }
+    return collected
 }
 #endif

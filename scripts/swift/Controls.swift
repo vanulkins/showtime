@@ -81,3 +81,35 @@ open class ASControlNode:ASDisplayNode {
         return true
     }
 }
+
+#if ST_GRAPHICS
+open class ASEditableTextNode:ASDisplayNode {
+    public let textView=UITextView(frame:.zero)
+    public override init() {
+        super.init()
+        let textView=self.textView
+        setViewBlock { textView }
+    }
+    open var keyboardAppearance:UIKeyboardAppearance {
+        get { textView.keyboardAppearance }
+        set { textView.keyboardAppearance=newValue }
+    }
+    open var attributedText:NSAttributedString? {
+        get { textView.attributedText }
+        set { textView.attributedText=newValue }
+    }
+    open var selectedRange:NSRange {
+        get { textView.selectedRange }
+        set { textView.selectedRange=newValue }
+    }
+    open var typingAttributes:[NSAttributedString.Key:Any] {
+        get { textView.typingAttributes }
+        set { textView.typingAttributes=newValue }
+    }
+    open var textContainerInset:UIEdgeInsets {
+        get { textView.textContainerInset }
+        set { textView.textContainerInset=newValue }
+    }
+    open override func calculateSizeThatFits(_ size:CGSize) -> CGSize { textView.sizeThatFits(size) }
+}
+#endif

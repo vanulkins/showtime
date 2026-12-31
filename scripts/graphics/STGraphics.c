@@ -72,13 +72,22 @@ static void style(STLayout *s, PangoAttribute *a, int start, int end) {
 }
 
 void st_text_style(STLayout *s, int start, int end, const char *family, double size,
-                   int weight, int italic, double kern, double baseline) {
+                   int weight, int italic, double kern, double baseline, double width, const char *features) {
     PangoFontDescription *font = pango_font_description_new();
     pango_font_description_set_family(font, family);
     pango_font_description_set_absolute_size(font, units(size));
     pango_font_description_set_weight(font, (PangoWeight)weight);
     pango_font_description_set_style(font, italic ? PANGO_STYLE_ITALIC : PANGO_STYLE_NORMAL);
+    if (width != 0) {
+        int stretch = PANGO_STRETCH_NORMAL + (int)round(CLAMP(width, -1.0, 1.0) * 4);
+        pango_font_description_set_stretch(font, (PangoStretch)stretch);
+        char axis[48];
+        g_snprintf(axis, sizeof(axis), "wdth=%.2f", 100.0 + CLAMP(width,-1.0,1.0) * 50);
+        pango_font_description_set_variations(font, axis);
+    }
     style(s, pango_attr_font_desc_new(font), start, end);
+    if (features && *features)
+        style(s,pango_attr_font_features_new(features),start,end);
     pango_font_description_free(font);
     if (kern != 0) style(s, pango_attr_letter_spacing_new(units(kern)), start, end);
     if (baseline != 0) style(s, pango_attr_rise_new(units(baseline)), start, end);

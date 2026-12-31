@@ -128,6 +128,13 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
                 "Touch",
                 "Controllers",
                 "Scrolling",
+                "Environment",
+                "Values",
+                "Interactions",
+                "ViewAnimations",
+                "TextLayout",
+                "Foreign",
+                "Material",
             )
         )
         framework_files["QuartzCore"] = [graphics_cpu.ROOT / "QuartzCore.swift"]
@@ -145,41 +152,17 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
     if gcc.is_dir():
         flags.extend(["-Xclang-linker", "--gcc-toolchain=" + str(gcc)])
 
-    def compile(*args):
-        process = subprocess.run(
-            flags + list(args),
-            cwd=folder,
-            env=env,
-            capture_output=True,
-            timeout=180,
-            check=False,
-            text=True,
-        )
-        if process.returncode:
-            raise ValueError(process.stderr[:3600] or "Swift linking failed")
+    from swift_build import Compiler
 
+    compiler = Compiler(flags, folder, env)
     libs = ["-lSTNative"] if (folder / "libSTNative.so").exists() else []
     if graphics:
         libs.append("-lSTGraphics")
     for module, paths in framework_files.items():
-        compile(
-            "-D",
-            "ST_SEPARATE_MODULES",
-            "-enable-testing",
-            "-emit-module",
-            "-emit-library",
-            "-module-name",
-            module,
-            *(str(path.resolve()) for path in paths),
-            *(
-                ["Objects.swift"]
-                if module == "UIKit" and (folder / "Objects.swift").exists()
-                else []
-            ),
-            *libs,
-            "-o",
-            f"lib{module}.so",
-        )
+        files = [str(path.resolve()) for path in paths]
+        if module == "UIKit" and (folder / "Objects.swift").exists():
+            files.append("Objects.swift")
+        compiler.library(module, files, libs, ["-D", "ST_SEPARATE_MODULES"])
         libs.append("-l" + module)
     for module, files in inputs.items():
         paths = []
@@ -191,22 +174,13 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
             )
             paths.append(path.name)
         if module == "AppHost":
-            compile(
-                "-module-name", module, *paths, "main.swift", *libs, "-o", "run-host"
+            compiler.run(
+                ["-module-name", module, *paths, "main.swift", *libs, "-o", "run-host"]
             )
         else:
-            compile(
-                "-enable-testing",
-                "-emit-module",
-                "-emit-library",
-                "-module-name",
-                module,
-                *paths,
-                *libs,
-                "-o",
-                f"lib{module}.so",
-            )
+            compiler.library(module, paths, libs)
             libs.append("-l" + module)
+    save_json(folder / "swift-build.json", compiler.results)
     env["LD_LIBRARY_PATH"] = str(folder) + (
         ":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else ""
     )
@@ -305,7 +279,7 @@ def rgba(values):
 
 
 def draw(tree, scale, repo, assets, fonts, used):
-    def paint(node, parent, depth, canvas):
+    def paint(node, parent, depth, canvas, backdrops=()):
         if depth > 64:
             raise ValueError("Too many nested views")
         if node["hidden"] or node["alpha"] <= 0:
@@ -332,11 +306,40 @@ def draw(tree, scale, repo, assets, fonts, used):
         if group:
             before = canvas.copy()
             canvas.paste((0, 0, 0, 0), (0, 0, *canvas.size))
+        if before is not None:
+            backdrops += (before,)
         if min(width, height) > 0:
             size = width, height
             shape = (0, 0, width - 1, height - 1)
             radius = round(scale * node["radius"])
             surface = Image.new("RGBA", size)
+            if "material" in node:
+                from PIL import ImageEnhance
+
+                blur, saturation, grey, strength = node["material"]
+                pad = round(scale * blur * 2)
+                box = (left - pad, top - pad, left + width + pad, top + height + pad)
+                merged = Image.new("RGBA", (width + 2 * pad, height + 2 * pad))
+                for backing in (*backdrops, canvas):
+                    merged.alpha_composite(backing.crop(box))
+                # Premultiplication prevents black fringes at transparent edges.
+                layer = (
+                    merged.convert("RGBa")
+                    .filter(ImageFilter.GaussianBlur(blur * scale))
+                    .convert("RGBA")
+                )
+                surface = layer.crop((pad, pad, pad + width, pad + height))
+                surface = ImageEnhance.Color(surface).enhance(saturation)
+                surface.alpha_composite(
+                    Image.new("RGBA", size, rgba([grey, grey, grey, strength]))
+                )
+                if radius:
+                    corners = Image.new("L", size)
+                    ImageDraw.Draw(corners).rounded_rectangle(shape, radius, fill=255)
+                    surface.putalpha(
+                        ImageChops.multiply(surface.getchannel("A"), corners)
+                    )
+                del merged, layer
             if "fill" in node:
                 ImageDraw.Draw(surface).rounded_rectangle(
                     shape, radius, fill=rgba(node["fill"])
@@ -407,7 +410,7 @@ def draw(tree, scale, repo, assets, fonts, used):
             canvas.alpha_composite(surface, (left, top))
         ox, oy = node.get("origin", (0, 0))
         for child in node["children"]:
-            paint(child, (pos[0] - ox, pos[1] - oy), depth + 1, canvas)
+            paint(child, (pos[0] - ox, pos[1] - oy), depth + 1, canvas, backdrops)
         if min(width, height) > 0 and node["border"] > 0 and "stroke" in node:
             border = Image.new("RGBA", size)
             ImageDraw.Draw(border).rounded_rectangle(
@@ -666,6 +669,12 @@ def render(repo, spec, out, host=None, modules=False):
             if modules:
                 libraries = spec.get("libraries", {})
                 inputs = {}
+                import swift_focus
+
+                slices = spec.get("slices", {})
+                if slices:
+                    metadata["selection"] = spec.get("selection", {})
+                    metadata["slices"] = slices
                 for module, files in libraries.items():
                     if not re.fullmatch(r"[A-Za-z_]\w*", module) or module in (
                         "UIKit",
@@ -679,7 +688,10 @@ def render(repo, spec, out, host=None, modules=False):
                         raise ValueError(f"Expected sources for {module}")
                     _, ids = sources(repo, files, modules=True)
                     hashes.update(ids)
-                    inputs[module] = [repo.read(path) for path in files]
+                    inputs[module] = [
+                        swift_focus.apply(path, repo.read(path), slices.get(path))
+                        for path in files
+                    ]
                 metadata["libraries"] = libraries
                 inputs["AppHost"] = [repo.read(path) for path in spec["sources"]]
             graphics = False
@@ -706,13 +718,20 @@ def render(repo, spec, out, host=None, modules=False):
                 viewport=(w, h),
                 native=(repo, spec, hashes) if spec.get("objectiveC") else None,
                 graphics=graphics,
-                appearance=spec.get("appearance","light"),
+                appearance=spec.get("appearance", "light"),
             )
             if spec.get("objectiveC"):
                 import objc_cpu
 
                 metadata.update(
                     objectiveC=spec["objectiveC"], nativeBridge=objc_cpu.fingerprints()
+                )
+                report = folder / "objc-exports.json"
+                if report.is_file():
+                    metadata["nativeExports"] = json.loads(report.read_text())
+            if (folder / "swift-build.json").is_file():
+                metadata["build"] = json.loads(
+                    (folder / "swift-build.json").read_text()
                 )
             metadata["separateModules"] = modules
             if (folder / "observations.json").is_file():
@@ -809,7 +828,12 @@ def main():
         action="store_true",
         help="Linux: link separate Swift sources and compatibility modules with --host",
     )
+    parser.add_argument(
+        "--cache", type=Path, help="Private directory for reusable Swift build products"
+    )
     args = parser.parse_args()
+    if args.cache:
+        os.environ["SHOWTIME_SWIFT_CACHE"] = str(args.cache.expanduser().resolve())
     if args.modules and not args.host:
         parser.error("--modules requires --host")
     if args.host and args.probe:

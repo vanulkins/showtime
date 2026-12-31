@@ -104,7 +104,7 @@ open class CAAnimation:NSObject, CAAction, NSCopying {
             b.fromValue=a.fromValue; b.toValue=a.toValue; b.byValue=a.byValue
         }
         if let a=self as? CAPropertyAnimation, let b=out as? CAPropertyAnimation {
-            b.isAdditive=a.isAdditive; b.isCumulative=a.isCumulative
+            b.isAdditive=a.isAdditive; b.isCumulative=a.isCumulative; b.valueFunction=a.valueFunction
         }
         out.delegate=delegate; out.duration=duration; out.beginTime=beginTime
         out.timeOffset=timeOffset; out.repeatCount=repeatCount; out.repeatDuration=repeatDuration
@@ -190,6 +190,7 @@ open class CAAnimation:NSObject, CAAction, NSCopying {
 open class CAAnimationGroup:CAAnimation { public var animations:[CAAnimation]? }
 open class CAPropertyAnimation:CAAnimation {
     public var keyPath:String?
+    public var valueFunction:CAValueFunction?
     public var isAdditive=false
     public var isCumulative=false
     public override init() { super.init() }
@@ -234,4 +235,18 @@ open class CASpringAnimation:CABasicAnimation {
         let b=sqrt(-delta), c=(a+b-v)/(2*b)
         return 1-c*exp((-a+b)*t)-(1-c)*exp((-a-b)*t)
     }
+}
+
+public enum CAValueFunctionName:String {
+    case rotateX,rotateY,rotateZ,scaleX,scaleY,scaleZ,translateX,translateY,translateZ,scale,translate
+    var keyPath:String {
+        let axis=String(rawValue.suffix(1)).lowercased()
+        if rawValue.hasPrefix("rotate") { return "transform.rotation."+axis }
+        if rawValue.hasPrefix("translate") { return self == .translate ? "transform.translation":"transform.translation."+axis }
+        return self == .scale ? "transform.scale":"transform.scale."+axis
+    }
+}
+public final class CAValueFunction:NSObject {
+    public let name:CAValueFunctionName
+    public init(name:CAValueFunctionName) { self.name=name }
 }

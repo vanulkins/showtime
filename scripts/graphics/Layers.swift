@@ -132,12 +132,15 @@ open class CALayer:NSObject, STAssociated {
     public let stAssociations=STAssociations()
     public weak var delegate:CALayerDelegate?
     weak var stView:UIView?
-    open var bounds=CGRect.zero
-    open var position=CGPoint.zero
+    #if ST_OBJC
+    var nativeLayer:STObject?
+    #endif
+    open var bounds=CGRect.zero { willSet { STViewAnimations.capture(self,"bounds") } }
+    open var position=CGPoint.zero { willSet { STViewAnimations.capture(self,"position") } }
     open var anchorPoint=CGPoint(x:0.5,y:0.5)
     open var zPosition:CGFloat=0
     open var anchorPointZ:CGFloat=0
-    open var transform=CATransform3DIdentity
+    open var transform=CATransform3DIdentity { willSet { STViewAnimations.capture(self,"transform") } }
     open var sublayerTransform=CATransform3DIdentity
     open var frame:CGRect {
         get {
@@ -152,6 +155,7 @@ open class CALayer:NSObject, STAssociated {
     }
     open func affineTransform() -> CGAffineTransform { CATransform3DGetAffineTransform(transform) }
     open func setAffineTransform(_ t:CGAffineTransform) { transform=CATransform3DMakeAffineTransform(t) }
+    public var name:String?
     open var contents:Any?
     open var contentsScale:CGFloat=1
     open var contentsGravity:CALayerContentsGravity = .resize
@@ -162,13 +166,13 @@ open class CALayer:NSObject, STAssociated {
     open var magnificationFilter:CALayerContentsFilter = .linear
     open var isOpaque=false
     open var isHidden=false
-    open var opacity:Float=1
+    open var opacity:Float=1 { willSet { STViewAnimations.capture(self,"opacity") } }
     open var masksToBounds=false
-    open var layerTintColor:CGColor?
-    open var borderColor:CGColor?
-    open var backgroundColor:CGColor?
-    open var borderWidth:CGFloat=0
-    open var cornerRadius:CGFloat=0
+    open var stLayerTintColor:CGColor?
+    open var borderColor:CGColor? { willSet { STViewAnimations.capture(self,"borderColor") } }
+    open var backgroundColor:CGColor? { willSet { STViewAnimations.capture(self,"backgroundColor") } }
+    open var borderWidth:CGFloat=0 { willSet { STViewAnimations.capture(self,"borderWidth") } }
+    open var cornerRadius:CGFloat=0 { willSet { STViewAnimations.capture(self,"cornerRadius") } }
     open var cornerCurve:CALayerCornerCurve = .circular
     open var maskedCorners=CACornerMask(rawValue:15)
     open var shadowColor:CGColor?=CGColor(gray:0,alpha:1)
@@ -214,7 +218,7 @@ open class CALayer:NSObject, STAssociated {
         backgroundColor=a.backgroundColor; borderColor=a.borderColor; borderWidth=a.borderWidth
         cornerRadius=a.cornerRadius; cornerCurve=a.cornerCurve; maskedCorners=a.maskedCorners
         contents=a.contents; contentsScale=a.contentsScale; contentsCenter=a.contentsCenter
-        contentsRect=a.contentsRect; contentsGravity=a.contentsGravity; layerTintColor=a.layerTintColor
+        contentsRect=a.contentsRect; contentsGravity=a.contentsGravity; stLayerTintColor=a.stLayerTintColor
         shadowOpacity=a.shadowOpacity; shadowOffset=a.shadowOffset; shadowRadius=a.shadowRadius
         shadowColor=a.shadowColor; shadowPath=a.shadowPath; mask=a.mask; customValues=a.customValues
         children=a.children; speed=a.speed; beginTime=a.beginTime; timeOffset=a.timeOffset

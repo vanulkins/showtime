@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-private func stValues(_ object:Any?) -> [CGFloat]? {
+func stValues(_ object:Any?) -> [CGFloat]? {
     if let n=object as? NSNumber { return [CGFloat(n.doubleValue)] }
     if let n=object as? CGFloat { return [n] }
     if let p=object as? CGPoint { return [p.x,p.y] }
@@ -52,6 +52,7 @@ extension CALayer {
         case "shadowOpacity": return shadowOpacity
         case "shadowRadius": return shadowRadius
         case "contents": return contents
+        case "contentsMultiplyColor":return stLayerTintColor
         case "contentsRect": return contentsRect
         case "contentsCenter": return contentsCenter
         case "fillColor": return (self as? CAShapeLayer)?.fillColor
@@ -168,7 +169,8 @@ extension CALayer {
     public func value(forKey key:String) -> Any? { read(key) }
     public func value(forKeyPath key:String) -> Any? { read(key) }
     public func setValue(_ value:Any?,forKey key:String) {
-        if let values=stValues(value) { write(key,values) }
+        if key=="contentsMultiplyColor" { stLayerTintColor=value as? CGColor }
+        else if let values=stValues(value) { write(key,values) }
         else if key=="contents" { contents=value }
         else { customValues[key]=value }
     }
@@ -180,7 +182,8 @@ extension CALayer {
             for part in group.animations ?? [] { apply(part,time:progress*group.duration-part.beginTime) }
             return
         }
-        guard let a=animation as? CAPropertyAnimation, let key=a.keyPath else { return }
+        guard let a=animation as? CAPropertyAnimation, var key=a.keyPath else { return }
+        if key=="transform",let fn=a.valueFunction { key=fn.name.keyPath }
         let model=stValues(read(key))
         let p:[CGFloat]?, q:[CGFloat]?
         if let k=a as? CAKeyframeAnimation {

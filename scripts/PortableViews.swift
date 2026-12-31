@@ -121,6 +121,8 @@ protocol STBackingNode: AnyObject {
 }
 public class UIEvent {
     #if ST_GRAPHICS
+    public enum EventType:Int { case touches,motion,remoteControl,presses,scroll,hover,transform }
+    public var type:EventType = .touches
     public var buttonMask:UIEventButtonMask=[]
     public enum EventSubtype:Int { case none,motionShake }
     #endif
@@ -132,17 +134,35 @@ open class UIResponder:NSObject {
     open var next:UIResponder? { nil }
     open var canBecomeFirstResponder:Bool { false }
     open var canResignFirstResponder:Bool { true }
-    private static weak var current:UIResponder?
+    #if ST_GRAPHICS
+    open var keyCommands:[UIKeyCommand]? { nil }
+    open var inputView:UIView?
+    open var inputAccessoryView:UIView?
+    open func reloadInputViews() {
+        if isFirstResponder { NotificationCenter.default.post(name:NSNotification.Name("UIResponderReloadInputViews"),object:self) }
+    }
+    #endif
+    static weak var current:UIResponder?
     open var isFirstResponder:Bool { UIResponder.current === self }
     @discardableResult open func becomeFirstResponder()->Bool {
         guard canBecomeFirstResponder else { return false }
         if let old=UIResponder.current, !old.resignFirstResponder() { return false }
         UIResponder.current=self
+        #if ST_GRAPHICS
+        if self is UITextField { NotificationCenter.default.post(name:UITextField.textDidBeginEditingNotification,object:self) }
+        if self is UITextView { NotificationCenter.default.post(name:UITextView.textDidBeginEditingNotification,object:self) }
+        #endif
         return true
     }
     @discardableResult open func resignFirstResponder()->Bool {
         guard canResignFirstResponder else { return false }
-        if isFirstResponder { UIResponder.current=nil }
+        if isFirstResponder {
+            UIResponder.current=nil
+            #if ST_GRAPHICS
+            if self is UITextField { NotificationCenter.default.post(name:UITextField.textDidEndEditingNotification,object:self) }
+            if self is UITextView { NotificationCenter.default.post(name:UITextView.textDidEndEditingNotification,object:self) }
+            #endif
+        }
         return true
     }
     open func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {}
@@ -172,6 +192,9 @@ open class UIView: UIResponder, STAssociated {
     open var center:CGPoint { get { layer.position } set { layer.position=newValue } }
     open class var layerClass:AnyClass { CALayer.self }
     public internal(set) var layer = CALayer()
+    #if ST_OBJC
+    var nativeView:STObject?
+    #endif
     #else
     var transform = CGAffineTransform.identity
     var frame: CGRect
@@ -384,6 +407,15 @@ open class UIView: UIResponder, STAssociated {
     open var translatesAutoresizingMaskIntoConstraints=true
     open var autoresizesSubviews=true
     public var window:UIWindow? { self as? UIWindow ?? superview?.window }
+    public var accessibilityIgnoresInvertColors=false
+    public var isMultipleTouchEnabled=false
+    public var isExclusiveTouch=false
+    public var accessibilityElementsHidden=false
+    public var accessibilityIdentifier:String?
+    open func accessibilityElementIsFocused()->Bool { UIAccessibility.focusedElement === self }
+    public var stReservedRegions=[UIReservedRegion]()
+    public internal(set) var interactions=[UIInteraction]()
+    open var tintColor:UIColor!
     public var traitCollection:UITraitCollection { UITraitCollection.current }
     public var safeAreaInsets:UIEdgeInsets = .zero
     public var overrideUserInterfaceStyle:UIUserInterfaceStyle = .unspecified
@@ -453,6 +485,10 @@ open class UIView: UIResponder, STAssociated {
         #if ST_GRAPHICS
         if let png = stRasterized(layer) { node["raster"] = png.base64EncodedString() }
         node["fill"] = layer.backgroundColor?.rgba
+        if let effect = (self as? UIVisualEffectView)?.effect as? UIBlurEffect {
+            node["material"] = effect.backdrop(dark:traitCollection.userInterfaceStyle == .dark)
+        }
+        if let snapshot = self as? STSnapshot { node["children"] = [snapshot.source] }
         if layer.anchorPoint != CGPoint(x:0.5,y:0.5) { node["anchor"]=[layer.anchorPoint.x,layer.anchorPoint.y] }
         let t=layer.transform
         if t.m14 != 0 || t.m24 != 0 || t.m44 != 1 {
@@ -473,6 +509,9 @@ open class UIView: UIResponder, STAssociated {
             node["weight"] = label.font.weight.rawValue
             node["alignment"] = label.textAlignment.rawValue
         }
+        #if ST_GRAPHICS
+        if let label=self as? UILabel,label.attributedText != nil { node.removeValue(forKey:"text") }
+        #endif
         if let field = self as? UITextField {
             node["text"] = field.text ?? field.placeholder ?? ""
             node["color"] = field.textColor.rgba
@@ -535,8 +574,23 @@ class UILabel: UIView {
     override init(frame: CGRect = .zero) { super.init(frame:frame); isUserInteractionEnabled = false }
     required init?(coder: NSCoder) { fatalError() }
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        stMeasure(text ?? "",font,size)
+        #if ST_GRAPHICS
+        if let value=attributedText {
+            return value.boundingRect(with:size,options:.usesLineFragmentOrigin,context:nil).size
+        }
+        #endif
+        return stMeasure(text ?? "",font,size)
     }
+    #if ST_GRAPHICS
+    var numberOfLines:Int=1
+    var attributedText:NSAttributedString? { didSet { text=attributedText?.string; setNeedsDisplay() } }
+    override func draw(_ rect:CGRect) {
+        if let value=attributedText {
+            let r=value.boundingRect(with:rect.size,options:.usesLineFragmentOrigin,context:nil)
+            value.draw(with:CGRect(x:rect.minX,y:rect.midY-r.height*0.5,width:rect.width,height:r.height),options:.usesLineFragmentOrigin,context:nil)
+        }
+    }
+    #endif
     var text: String?
     var textColor = UIColor.black
     var font = UIFont.systemFont(ofSize: 17)
@@ -549,12 +603,14 @@ struct UIImage {
 }
 #endif
 class UIImageView: UIView {
-    enum ContentMode: String { case scaleToFill, scaleAspectFit, scaleAspectFill }
+    enum ContentMode: String { case scaleToFill, scaleAspectFit, scaleAspectFill, center }
     override init(frame: CGRect = .zero) { super.init(frame:frame); isUserInteractionEnabled = false }
     required init?(coder: NSCoder) { fatalError() }
     var contentMode = ContentMode.scaleToFill
     var image: UIImage?
+    #if !ST_GRAPHICS
     var tintColor: UIColor?
+    #endif
     convenience init(image: UIImage?) { self.init(frame: .zero); self.image = image }
 }
 
@@ -660,6 +716,7 @@ open class UITapGestureRecognizer: UIGestureRecognizer {
     }
 }
 open class UIControl: UIView {
+    public internal(set) var isTracking=false
     open func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { isEnabled }
     open func continueTracking(_ touch:UITouch,with event:UIEvent?) -> Bool { isEnabled }
     open func endTracking(_ touch: UITouch?, with event: UIEvent?) {}
@@ -767,7 +824,7 @@ open class UITextField: UIControl {
     public var keyboardAppearance:UIKeyboardAppearance = .default
     public var keyboardType:UIKeyboardType = .default
     public var returnKeyType:UIReturnKeyType = .default
-    public func reloadInputViews() { setNeedsLayout() }
+    public override func reloadInputViews() { super.reloadInputViews(); setNeedsLayout() }
     #endif
     weak var delegate: UITextFieldDelegate?
     var text: String? = ""
@@ -775,10 +832,10 @@ open class UITextField: UIControl {
     var font = UIFont.systemFont(ofSize:17)
     var textColor = UIColor.black
     var textAlignment = NSTextAlignment.left
-    func insertText(_ value: String) {
+    public func insertText(_ value: String) {
         replaceText(NSRange(location: (text ?? "").utf16.count, length:0), value)
     }
-    func deleteBackward() {
+    public func deleteBackward() {
         guard let current = text, let last = current.last else { return }
         let count = String(last).utf16.count
         replaceText(NSRange(location:current.utf16.count-count,length:count),"")
@@ -790,10 +847,10 @@ open class UITextField: UIControl {
     }
 }
 #if !ST_GRAPHICS
-class UIScrollView: UIView {
-    override init(frame: CGRect = .zero) { super.init(frame:frame); clipsToBounds = true }
-    required init?(coder:NSCoder) { fatalError() }
-    var contentSize = CGSize.zero
+open class UIScrollView: UIView {
+    public override init(frame: CGRect = .zero) { super.init(frame:frame); clipsToBounds = true }
+    public required init?(coder:NSCoder) { fatalError() }
+    public var contentSize = CGSize.zero
     var contentOffset: CGPoint {
         get { bounds.origin }
         set { bounds.origin = newValue }

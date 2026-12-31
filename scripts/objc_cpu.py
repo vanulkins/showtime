@@ -1,5 +1,6 @@
 """Compile selected Objective-C files on Linux and expose a narrow C ABI to Swift."""
 
+import json
 import os
 import re
 import subprocess
@@ -178,9 +179,10 @@ def build(repo, modules, folder, hashes, env):
         cmd.append("--gcc-toolchain=" + str(gcc))
     c_files = [str(ROOT / "Bridge.m")]
     public = [(ROOT / "Bridge.h").read_text()]
-    impl = ["#import <UIKit/UIKit.h>", "#include <string.h>"]
+    impl = ["#import <UIKit/UIKit.h>", "#include <string.h>", "#import <Bridge.h>"]
     swift_modules = {}
     aliases = set()
+    auto_headers = {}
     for name, spec in modules.items():
         identifier(name)
         if name in {
@@ -201,6 +203,8 @@ def build(repo, modules, folder, hashes, env):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(repo.read(path))
             hashes[path] = repo.blobs[path][0]
+            if target.suffix == ".h" and spec.get("autoExport"):
+                auto_headers[target.resolve()] = name
             if target.suffix != ".h":
                 c_files.append(str(target))
             elif spec.get("imageInitializers", False):
@@ -219,6 +223,32 @@ def build(repo, modules, folder, hashes, env):
         impl.append(m)
         aliases.update(identifier(t) for t in spec.get("objectTypes", []))
         swift_modules[name] = ["\n".join([s, *extensions])]
+    if auto_headers:
+        import clang_sources
+        import objc_exports
+        import objc_members
+
+        entry = folder / "header_imports.m"
+        entry.write_text("\n".join(line for line in impl if line.startswith("#")))
+        records = clang_sources.Reader(swift).scan(entry, cmd[1:], list(auto_headers))
+        grouped = {name: [] for name in sorted(set(auto_headers.values()))}
+        for record in records:
+            grouped[auto_headers[Path(record["header"])]].append(record)
+        impl.append(objc_members.PRELUDE)
+        reports = {}
+        for name, declarations in grouped.items():
+            h, m, s, reports[name] = objc_exports.generate(
+                name, declarations, modules[name].get("functions", {})
+            )
+            public.append(h)
+            impl.append(m)
+            swift_modules[name][0] += "\n" + s
+            h, m, s, reported, unsupported = objc_members.generate(name, declarations)
+            reports[name].update(members=reported, unboundMembers=unsupported)
+            public.append(h)
+            impl.append(m)
+            swift_modules[name][0] += "\n" + s
+        (folder / "objc-exports.json").write_text(json.dumps(reports, indent=2))
     (folder / "STBridge.h").write_text("\n".join(public))
     (folder / "module.modulemap").write_text(
         'module STBridge { header "STBridge.h" export * }\n'

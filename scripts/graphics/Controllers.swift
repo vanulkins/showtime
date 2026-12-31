@@ -22,7 +22,12 @@ public enum UIDeviceOrientation:Int {
     public var isLandscape:Bool { self == .landscapeLeft || self == .landscapeRight }
     public var isValidInterfaceOrientation:Bool { isPortrait || isLandscape }
 }
-public enum UIStatusBarStyle:Int { case `default`,lightContent,darkContent }
+public enum UIStatusBarStyle:Int {
+    case `default`,lightContent
+    case darkContent=3
+    public static let blackOpaque=Self.lightContent
+    public static let blackTranslucent=Self.lightContent
+}
 public enum UIStatusBarAnimation:Int { case none,fade,slide }
 public enum UIKeyboardAppearance:Int { case `default`,dark,light }
 public enum UIKeyboardType:Int { case `default`,asciiCapable,numbersAndPunctuation,URL,numberPad,phonePad,namePhonePad,emailAddress,decimalPad,twitter,webSearch,asciiCapableNumberPad }
@@ -61,6 +66,8 @@ public final class UIDevice {
     }
 }
 open class UIScene:NSObject {
+    public enum ActivationState:Int { case unattached = -1,foregroundActive,foregroundInactive,background }
+    public var activationState:ActivationState = .foregroundActive
     public static let willDeactivateNotification=Notification.Name("UISceneWillDeactivateNotification")
     public static let didActivateNotification=Notification.Name("UISceneDidActivateNotification")
     public static let willEnterForegroundNotification=Notification.Name("UISceneWillEnterForegroundNotification")
@@ -159,6 +166,9 @@ public protocol UIViewControllerTransitionCoordinator:UIViewControllerTransition
 }
 
 open class UIViewController:UIResponder {
+    #if ST_OBJC
+    var nativeController:STObject?
+    #endif
     private var backing:UIView?
     private var loading=false
     open var view:UIView! {
@@ -183,6 +193,7 @@ open class UIViewController:UIResponder {
     }
     public required init?(coder:NSCoder) { return nil }
     open var title:String?
+    open var extendedLayoutIncludesOpaqueBars=false
     open var navigationItem=UINavigationItem()
     open var navigationController:UINavigationController? { (parent as? UINavigationController) ?? parent?.navigationController }
     public private(set) weak var parent:UIViewController?
@@ -287,7 +298,12 @@ open class UIViewController:UIResponder {
 }
 
 open class UINavigationItem:NSObject {
+    #if ST_OBJC
+    lazy var nativeItem=STObject("UINavigationItem")
+    public var title:String? { didSet { try? nativeItem.set("title",(title as Any?) ?? NSNull()) } }
+    #else
     public var title:String?
+    #endif
     public var titleView:UIView?
     public var leftBarButtonItem:UIBarButtonItem?
     public var rightBarButtonItem:UIBarButtonItem?
@@ -300,7 +316,12 @@ open class UINavigationItem:NSObject {
 }
 open class UIBarButtonItem:NSObject {
     public enum Style:Int { case plain,done }
+    #if ST_OBJC
+    lazy var nativeItem=STObject("UIBarButtonItem")
+    public var title:String? { didSet { try? nativeItem.set("title",(title as Any?) ?? NSNull()) } }
+    #else
     public var title:String?
+    #endif
     public var image:UIImage?
     public var style:Style = .plain
     public var customView:UIView?
@@ -316,7 +337,12 @@ open class UIBarButtonItem:NSObject {
         self.image=image; self.style=style; self.target=target as AnyObject?; self.action=action
     }
 }
+open class UINavigationBar:UIView {
+    open var prefersLargeTitles=false
+    open var isTranslucent=true
+}
 open class UINavigationController:UIViewController {
+    public let navigationBar=UINavigationBar()
     private var stack=[UIViewController]()
     open var viewControllers:[UIViewController] {
         get { stack }
@@ -378,3 +404,34 @@ open class UINavigationController:UIViewController {
         else { finish() }
     }
 }
+
+open class UITabBarItem:NSObject {
+    open var title:String?
+    open var image:UIImage?
+    open var selectedImage:UIImage?
+    open var tag:Int=0
+    open var isEnabled=true
+    #if ST_OBJC
+    lazy var nativeItem=STObject("UITabBarItem")
+    public var badgeValue:String? { didSet { try? nativeItem.set("badgeValue",(badgeValue as Any?) ?? NSNull()) } }
+    #else
+    public var badgeValue:String?
+    #endif
+    public override init() {}
+    public init(title:String?,image:UIImage?,tag:Int) { self.title=title;self.image=image;self.tag=tag }
+    public init(title:String?,image:UIImage?,selectedImage:UIImage?) { self.title=title;self.image=image;self.selectedImage=selectedImage }
+}
+#if ST_OBJC
+extension UINavigationItem:STNativeProviding {
+    public var stNativeHandle:UnsafeMutableRawPointer { nativeItem.handle }
+    public func stReadNative() {}
+}
+extension UIBarButtonItem:STNativeProviding {
+    public var stNativeHandle:UnsafeMutableRawPointer { nativeItem.handle }
+    public func stReadNative() {}
+}
+extension UITabBarItem:STNativeProviding {
+    public var stNativeHandle:UnsafeMutableRawPointer { nativeItem.handle }
+    public func stReadNative() {}
+}
+#endif

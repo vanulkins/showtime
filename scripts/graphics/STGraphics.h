@@ -23,7 +23,7 @@ int st_font_register(const char *file, char *family, int capacity);
 STLayout *st_text_create(const char *utf8, int length);
 void st_text_release(STLayout *);
 void st_text_style(STLayout *, int start, int end, const char *family, double size,
-                   int weight, int italic, double kern, double baseline);
+                   int weight, int italic, double kern, double baseline, double width, const char *features);
 STLineInfo st_text_shape(STLayout *, double wrapWidth);
 STRunInfo st_text_run(STLayout *, int index);
 void st_text_glyphs(STLayout *, int run, STGlyph *result);

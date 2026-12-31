@@ -1,5 +1,9 @@
 #pragma once
 #import <CoreGraphics/CoreGraphics.h>
+@interface CAEmitterBehavior : NSObject
+@property(nonatomic,readonly) NSString *type;
++ (instancetype)behaviorWithType:(NSString *)type;
+@end
 @interface CALayer : NSObject
 @property(nonatomic,copy) NSString *cornerCurve;
 @property(nonatomic,weak) id delegate;

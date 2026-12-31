@@ -4,16 +4,18 @@ import STGraphics
 public typealias CGGlyph = UInt16
 public enum CGColorSpaceModel { case rgb, monochrome }
 public final class CGColorSpace {
+    public static let extendedSRGB="kCGColorSpaceExtendedSRGB"
     public static let displayP3 = "kCGColorSpaceDisplayP3"
     public static let sRGB = "kCGColorSpaceSRGB"
     public let model: CGColorSpaceModel
     public var supportsOutput: Bool { model == .rgb }
-    public var name: String? { model == .rgb ? Self.sRGB : nil }
+    public private(set) var name:String?
     public init?(name: String) {
-        guard name == Self.sRGB else { return nil }
+        guard [Self.sRGB,Self.extendedSRGB].contains(name) else { return nil }
+        self.name=name
         model = .rgb
     }
-    fileprivate init(_ model: CGColorSpaceModel) { self.model = model }
+    fileprivate init(_ model: CGColorSpaceModel) { self.model = model; name=model == .rgb ? Self.sRGB:nil }
 }
 public func CGColorSpaceCreateDeviceRGB() -> CGColorSpace { CGColorSpace(.rgb) }
 public func CGColorSpaceCreateDeviceGray() -> CGColorSpace { CGColorSpace(.monochrome) }
@@ -119,35 +121,143 @@ public extension CGSize {
     }
 }
 
-public class CGPath {
-    fileprivate var commands: [(CGContext)->Void] = []
-    public init() {}
-    public init(roundedRect: CGRect, cornerWidth: CGFloat, cornerHeight: CGFloat, transform: UnsafePointer<CGAffineTransform>?) {
-        let matrix = transform?.pointee ?? .identity
-        commands = [{ ctx in
-            ctx.saveGState()
-            ctx.concatenate(matrix)
-            ctx.rounded(roundedRect, x:cornerWidth,y:cornerHeight)
-            ctx.restoreGState()
-        }]
+public enum CGPathElementType:Int32 { case moveToPoint,addLineToPoint,addQuadCurveToPoint,addCurveToPoint,closeSubpath }
+public struct CGPathElement {
+    public let type:CGPathElementType
+    public let points:UnsafeMutablePointer<CGPoint>
+}
+private struct PathElement:Equatable {
+    let type:CGPathElementType
+    var points:[CGPoint]
+    init(_ kind:CGPathElementType,_ points:CGPoint...) { type=kind; self.points=points }
+    func replay(_ ctx:CGContext) {
+        switch type {
+        case .moveToPoint:ctx.move(to:points[0])
+        case .addLineToPoint:ctx.addLine(to:points[0])
+        case .addCurveToPoint:ctx.addCurve(to:points[2],control1:points[0],control2:points[1])
+        case .addQuadCurveToPoint:ctx.addQuadCurve(to:points[1],control:points[0])
+        case .closeSubpath:ctx.closePath()
+        }
     }
-    public convenience init(rect: CGRect, transform: UnsafePointer<CGAffineTransform>?) {
+}
+
+public class CGPath:Equatable {
+    fileprivate var commands:[PathElement]=[]
+    public init() {}
+    public convenience init(roundedRect r:CGRect,cornerWidth:CGFloat,cornerHeight:CGFloat,transform:UnsafePointer<CGAffineTransform>?) {
+        self.init()
+        let x=max(0,min(cornerWidth,r.width/2)),y=max(0,min(cornerHeight,r.height/2))
+        let p=CGMutablePath()
+        if x==0 || y==0 { p.addRect(r) }
+        else {
+            let a=CGFloat.pi/2
+            p.arc(CGPoint(x:r.maxX-x,y:r.minY+y),x,y,-a,0,false)
+            p.arc(CGPoint(x:r.maxX-x,y:r.maxY-y),x,y,0,a,false)
+            p.arc(CGPoint(x:r.minX+x,y:r.maxY-y),x,y,a,a*2,false)
+            p.arc(CGPoint(x:r.minX+x,y:r.minY+y),x,y,a*2,a*3,false)
+            p.closeSubpath()
+        }
+        commands=p.transformed(transform)
+    }
+    public convenience init(rect:CGRect,transform:UnsafePointer<CGAffineTransform>?) {
         self.init(roundedRect:rect,cornerWidth:0,cornerHeight:0,transform:transform)
     }
-    public func copy() -> CGPath? { let path = CGPath(); path.commands = commands; return path }
-}
-public final class CGMutablePath: CGPath {
-    public func move(to p: CGPoint) { commands.append { $0.move(to:p) } }
-    public func addLine(to p: CGPoint) { commands.append { $0.addLine(to:p) } }
-    public func addCurve(to p: CGPoint,control1 a:CGPoint,control2 b:CGPoint) { commands.append { $0.addCurve(to:p,control1:a,control2:b) } }
-    public func addQuadCurve(to p: CGPoint,control a: CGPoint) { commands.append { $0.addQuadCurve(to:p,control:a) } }
-    public func addRect(_ r:CGRect) { commands.append { $0.addRect(r) } }
-    public func addEllipse(in r:CGRect) { commands.append { $0.addEllipse(in:r) } }
-    public func addPath(_ p:CGPath) { commands.append(contentsOf:p.commands) }
-    public func addArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat, clockwise: Bool) {
-        commands.append { $0.addArc(center:center,radius:radius,startAngle:startAngle,endAngle:endAngle,clockwise:clockwise) }
+    public convenience init(ellipseIn r:CGRect,transform:UnsafePointer<CGAffineTransform>?) {
+        self.init()
+        let p=CGMutablePath()
+        p.addEllipse(in:r)
+        commands=p.transformed(transform)
     }
-    public func closeSubpath() { commands.append { $0.closePath() } }
+    public static func ==(a:CGPath,b:CGPath)->Bool { a === b || a.commands==b.commands }
+    public var isEmpty:Bool { commands.isEmpty }
+    public var currentPoint:CGPoint {
+        if let p=commands.last?.points.last { return p }
+        return commands.last(where: { $0.type == .moveToPoint })?.points.first ?? .zero
+    }
+    public var boundingBox:CGRect {
+        commands.reduce(CGRect.null) { box,c in c.points.reduce(box) { $0.union(CGRect(origin:$1,size:.zero)) } }
+    }
+    public var boundingBoxOfPath:CGRect {
+        guard let ctx=CGContext(stWidth:1,height:1) else { return .null }
+        ctx.addPath(self)
+        var x0=0.0,y0=0.0,x1=0.0,y1=0.0
+        cairo_path_extents(ctx.raw,&x0,&y0,&x1,&y1)
+        return CGRect(x:x0,y:y0,width:x1-x0,height:y1-y0)
+    }
+    fileprivate func transformed(_ matrix:UnsafePointer<CGAffineTransform>?) -> [PathElement] {
+        guard let t=matrix?.pointee,t != .identity else { return commands }
+        return commands.map { old in var value=old; value.points=old.points.map { $0.applying(t) }; return value }
+    }
+    public func copy() -> CGPath? { copy(using:nil) }
+    public func copy(using transform:UnsafePointer<CGAffineTransform>?) -> CGPath? {
+        let path=CGPath()
+        path.commands=transformed(transform)
+        return path
+    }
+    public func mutableCopy() -> CGMutablePath? {
+        let path=CGMutablePath()
+        path.commands=commands
+        return path
+    }
+    public func applyWithBlock(_ body:(UnsafePointer<CGPathElement>)->Void) {
+        for entry in commands {
+            var points=entry.points.isEmpty ? [CGPoint.zero] : entry.points
+            points.withUnsafeMutableBufferPointer { ptr in
+                var element=CGPathElement(type:entry.type,points:ptr.baseAddress!)
+                withUnsafePointer(to:&element,body)
+            }
+        }
+    }
+}
+public final class CGMutablePath:CGPath {
+    public func move(to p:CGPoint) { commands.append(PathElement(.moveToPoint,p)) }
+    public func addLine(to p:CGPoint) { commands.append(PathElement(.addLineToPoint,p)) }
+    public func addCurve(to p:CGPoint,control1 a:CGPoint,control2 b:CGPoint) { commands.append(PathElement(.addCurveToPoint,a,b,p)) }
+    public func addQuadCurve(to p:CGPoint,control a:CGPoint) { commands.append(PathElement(.addQuadCurveToPoint,a,p)) }
+    public func addRect(_ r:CGRect) {
+        move(to:CGPoint(x:r.minX,y:r.minY))
+        addLine(to:CGPoint(x:r.maxX,y:r.minY))
+        addLine(to:CGPoint(x:r.maxX,y:r.maxY))
+        addLine(to:CGPoint(x:r.minX,y:r.maxY))
+        closeSubpath()
+    }
+    public func addEllipse(in r:CGRect) {
+        guard !r.isEmpty else { return }
+        move(to:CGPoint(x:r.maxX,y:r.midY))
+        arc(CGPoint(x:r.midX,y:r.midY),r.width/2,r.height/2,0,.pi*2,false)
+        closeSubpath()
+    }
+    public func addPath(_ p:CGPath,transform:CGAffineTransform = .identity) {
+        var t=transform
+        commands.append(contentsOf:p.transformed(&t))
+    }
+    fileprivate func arc(_ center:CGPoint,_ x:CGFloat,_ y:CGFloat,_ start:CGFloat,_ end:CGFloat,_ clockwise:Bool) {
+        var delta=end-start
+        guard delta.isFinite,x.isFinite,y.isFinite else { return }
+        let turn=CGFloat.pi*2
+        if abs(delta)>=turn { delta=clockwise ? -turn:turn }
+        else if clockwise && delta>0 { delta-=turn }
+        else if !clockwise && delta<0 { delta+=turn }
+        let count=max(1,Int(ceil(abs(delta)*2 / .pi)))
+        let step=delta/CGFloat(count)
+        let k=4*tan(step/4)/3
+        func point(_ a:CGFloat,_ tangent:CGFloat=0)->CGPoint {
+            let cx=cos(a),sy=sin(a)
+            return CGPoint(x:center.x+x*(cx-tangent*sy),y:center.y+y*(sy+tangent*cx))
+        }
+        let first=point(start)
+        if commands.isEmpty { move(to:first) }
+        else if first != currentPoint { addLine(to:first) }
+        if delta==0 { return }
+        for i in 0..<count {
+            let a=start+CGFloat(i)*step
+            addCurve(to:point(a+step),control1:point(a,k),control2:point(a+step,-k))
+        }
+    }
+    public func addArc(center:CGPoint,radius:CGFloat,startAngle:CGFloat,endAngle:CGFloat,clockwise:Bool) {
+        arc(center,radius,radius,startAngle,endAngle,clockwise)
+    }
+    public func closeSubpath() { commands.append(PathElement(.closeSubpath)) }
 }
 
 public final class CGImage {
@@ -350,7 +460,7 @@ public final class CGContext {
         cairo_close_path(raw)
         cairo_restore(raw)
     }
-    public func addPath(_ path:CGPath) { for command in path.commands { command(self) } }
+    public func addPath(_ path:CGPath) { for command in path.commands { command.replay(self) } }
     public func clip(using rule:CGPathFillRule = .winding) {
         cairo_set_fill_rule(raw,rule == .evenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING)
         cairo_clip(raw)
@@ -574,3 +684,26 @@ extension CGFloat: @retroactive _ObjectiveCBridgeable {
     }
     public static func _unconditionallyBridgeFromObjectiveC(_ source:NSNumber?) -> CGFloat { CGFloat(source?.doubleValue ?? 0) }
 }
+
+public extension CGColor {
+    static let typeID:UInt=0x535401
+    func converted(to space:CGColorSpace,intent:CGColorRenderingIntent,options:NSDictionary?) -> CGColor? {
+        if space.model == .monochrome {
+            return CGColor(gray:rgba[0]*0.2126+rgba[1]*0.7152+rgba[2]*0.0722,alpha:alpha)
+        }
+        return self
+    }
+}
+public extension CGPath { static let typeID:UInt=0x535402 }
+public extension CGImage { static let typeID:UInt=0x535403 }
+public func STGraphicsTypeID(_ value:Any)->UInt {
+    switch value {
+    case is CGColor:return CGColor.typeID
+    case is CGPath:return CGPath.typeID
+    case is CGImage:return CGImage.typeID
+    default:return 0
+    }
+}
+public func CGAffineTransformMakeScale(_ x:CGFloat,_ y:CGFloat)->CGAffineTransform { CGAffineTransform(scaleX:x,y:y) }
+public func CGAffineTransformMakeTranslation(_ x:CGFloat,_ y:CGFloat)->CGAffineTransform { CGAffineTransform(translationX:x,y:y) }
+public func CGAffineTransformMakeRotation(_ a:CGFloat)->CGAffineTransform { CGAffineTransform(rotationAngle:a) }

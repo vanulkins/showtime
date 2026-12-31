@@ -3,6 +3,8 @@ import Foundation
 public protocol UIGestureRecognizerDelegate:AnyObject {
     func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool
+    func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive press:UIPress) -> Bool
+    func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive event:UIEvent) -> Bool
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer) -> Bool
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRequireFailureOf other:UIGestureRecognizer) -> Bool
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldBeRequiredToFailBy other:UIGestureRecognizer) -> Bool
@@ -10,12 +12,15 @@ public protocol UIGestureRecognizerDelegate:AnyObject {
 public extension UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool { true }
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool { true }
+    func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive press:UIPress) -> Bool { true }
+    func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldReceive event:UIEvent) -> Bool { true }
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith other:UIGestureRecognizer) -> Bool { false }
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRequireFailureOf other:UIGestureRecognizer) -> Bool { false }
     func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldBeRequiredToFailBy other:UIGestureRecognizer) -> Bool { false }
 }
 
 open class UIPanGestureRecognizer:UIGestureRecognizer {
+    public var allowedScrollTypesMask:UIScrollTypeMask=[]
     public var maximumNumberOfTouches=Int.max
     public var minimumNumberOfTouches=1
     private var start=CGPoint.zero
@@ -88,7 +93,7 @@ final class STTouchSequence {
         hit.stOwner?.touchesBegan([touch],with:event)
         hit.touchesBegan([touch],with:event)
         if let c=control,c.isEnabled,c.beginTracking(touch,with:event) {
-            tracking=true; c.isHighlighted=true; c.sendActions(for:.touchDown)
+            tracking=true; c.isTracking=true; c.isHighlighted=true; c.sendActions(for:.touchDown)
         }
         resolve()
     }
@@ -132,7 +137,7 @@ final class STTouchSequence {
         cancelled=true
         hit.stOwner?.touchesCancelled([touch],with:event)
         hit.touchesCancelled([touch],with:event)
-        if tracking { control?.isHighlighted=false; control?.sendActions(for:.touchCancel); tracking=false }
+        if tracking { control?.isTracking=false; control?.isHighlighted=false; control?.sendActions(for:.touchCancel); tracking=false }
     }
     func finish(cancelled requested:Bool) -> Bool {
         touch.phase=requested ? .cancelled : .ended
@@ -151,10 +156,48 @@ final class STTouchSequence {
         if let c=control, tracking {
             let inside=c.point(inside:touch.location(in:c),with:event)
             c.endTracking(touch,with:event)
+            c.isTracking=false
             c.isHighlighted=false
             c.sendActions(for:inside ? [.touchUpInside,.primaryActionTriggered] : .touchUpOutside)
             return true
         }
         return recognized || hit.stOwner != nil
+    }
+}
+
+open class UILongPressGestureRecognizer:UIGestureRecognizer {
+    public var minimumPressDuration:TimeInterval=0.5
+    public var allowableMovement:CGFloat=10
+    public var numberOfTouchesRequired=1
+    public var numberOfTapsRequired=0
+    private var start=CGPoint.zero
+    private var timer:Timer?
+    private func fire() {
+        guard state == .possible,isEnabled else { return }
+        if delegate?.gestureRecognizerShouldBegin(self)==false || view?.gestureRecognizerShouldBegin(self)==false {
+            state = .failed
+        } else { state = .began }
+    }
+    open override func reset() { timer?.invalidate();timer=nil; super.reset() }
+    open override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent) {
+        guard touches.count==numberOfTouchesRequired else { state = .failed;return }
+        start=stLocation
+        if minimumPressDuration<=0 { fire();return }
+        timer=Timer(timeInterval:minimumPressDuration,target:self,selector:Selector("fire",UILongPressGestureRecognizer.fire),userInfo:nil,repeats:false)
+        RunLoop.current.add(timer!,forMode:.common)
+    }
+    open override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent) {
+        if state == .possible && hypot(stLocation.x-start.x,stLocation.y-start.y)>allowableMovement {
+            timer?.invalidate()
+            state = .failed
+        } else if state == .began || state == .changed { state = .changed }
+    }
+    open override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent) {
+        timer?.invalidate()
+        state = state == .possible ? .failed:.ended
+    }
+    open override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent) {
+        timer?.invalidate()
+        state = .cancelled
     }
 }

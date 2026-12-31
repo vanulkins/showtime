@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).with_name("swift")
@@ -26,7 +28,15 @@ def run(command, folder, env, data="", timeout=180):
     return p.stdout
 
 
+def reader_source():
+    return (
+        (ROOT / "Inputs.swift").read_text() + "\n" + (ROOT / "Source.swift").read_text()
+    )
+
+
 def build(swift, folder, env):
+    from swift_build import cache_root, signature
+
     info = json.loads(run([swift, "-print-target-info"], folder, env))
     host = Path(info["paths"]["runtimeResourcePath"]) / "host"
     if not (host / "SwiftParser.swiftmodule").exists():
@@ -38,6 +48,15 @@ def build(swift, folder, env):
     if gcc.is_dir():
         compiler.extend(["-Xclang-linker", "--gcc-toolchain=" + str(gcc)])
     binary = folder / "swift-source-reader"
+    source = reader_source()
+    root = cache_root()
+    if root:
+        key = signature("swift-reader-v1", compiler, info, source)
+        base = root / "syntax" / key
+        if (base / binary.name).is_file():
+            return base / binary.name
+    path = folder / "reader.swift"
+    path.write_text(source)
     run(
         [
             *compiler,
@@ -51,13 +70,19 @@ def build(swift, folder, env):
             str(host),
             "-lSwiftSyntax",
             "-lSwiftParser",
-            str((ROOT / "Source.swift").resolve()),
+            str(path.resolve()),
             "-o",
             str(binary),
         ],
         folder,
         env,
     )
+    if root:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=base, delete=False) as out:
+            out.write(binary.read_bytes())
+        os.chmod(out.name, 0o700)
+        os.replace(out.name, base / binary.name)
     return binary
 
 

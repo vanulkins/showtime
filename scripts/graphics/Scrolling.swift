@@ -81,7 +81,10 @@ open class UIScrollView:UIView {
     public var showsVerticalScrollIndicator=true
     public var showsHorizontalScrollIndicator=true
     public var isScrollEnabled=true { didSet { panGestureRecognizer.isEnabled=isScrollEnabled } }
+    public let topEdgeEffect=UIScrollEdgeEffect(),bottomEdgeEffect=UIScrollEdgeEffect()
+    public let leftEdgeEffect=UIScrollEdgeEffect(),rightEdgeEffect=UIScrollEdgeEffect()
     public var scrollsToTop=true
+    public var allowsKeyboardScrolling=true
     public var bounces=true
     public var alwaysBounceVertical=false
     public var alwaysBounceHorizontal=false
@@ -211,4 +214,43 @@ open class UIScrollView:UIView {
         zoomScale=min(max(scale,minimumZoomScale),maximumZoomScale)
     }
     public func flashScrollIndicators() { setNeedsDisplay() }
+}
+
+public final class UIScrollEdgeEffect {
+    public enum Style { case automatic,hard,soft }
+    public var style:Style = .automatic
+    public var isHidden=false
+}
+public struct UIScrollTypeMask:OptionSet {
+    public let rawValue:UInt
+    public init(rawValue:UInt) { self.rawValue=rawValue }
+    public static let discrete=Self(rawValue:1)
+    public static let continuous=Self(rawValue:2)
+    public static let all:Self=[.discrete,.continuous]
+}
+public extension UIScrollViewDelegate {
+    func scrollViewShouldScroll(toTop scrollView:UIScrollView)->Bool { scrollViewShouldScrollToTop(scrollView) }
+    func scrollViewDidScroll(toTop scrollView:UIScrollView) { scrollViewDidScrollToTop(scrollView) }
+}
+
+extension UIGestureRecognizer:Equatable {
+    public static func ==(a:UIGestureRecognizer,b:UIGestureRecognizer)->Bool { a === b }
+}
+public protocol UIKeyInput:AnyObject {
+    var hasText:Bool { get }
+    func insertText(_ value:String)
+    func deleteBackward()
+}
+extension UITextView:UIKeyInput { public var hasText:Bool { !(text ?? "").isEmpty } }
+extension UITextField:UIKeyInput { public var hasText:Bool { !(text ?? "").isEmpty } }
+
+extension UIView {
+    private func stRect(_ r:CGRect,convert:(CGPoint)->CGPoint) -> CGRect {
+        if r.isNull || r.isInfinite { return r }
+        let points=[CGPoint(x:r.minX,y:r.minY),CGPoint(x:r.maxX,y:r.minY),
+                    CGPoint(x:r.minX,y:r.maxY),CGPoint(x:r.maxX,y:r.maxY)]
+        return points.map(convert).reduce(CGRect.null) { $0.union(CGRect(origin:$1,size:.zero)) }
+    }
+    public func convert(_ rect:CGRect,to other:UIView?) -> CGRect { stRect(rect) { self.convert($0,to:other) } }
+    public func convert(_ rect:CGRect,from other:UIView?) -> CGRect { stRect(rect) { self.convert($0,from:other) } }
 }

@@ -3,6 +3,86 @@
 #import <objc/runtime.h>
 
 @implementation CALayer @end
+
+int st_known_class(const char *name) {
+    return objc_getClass(name) != Nil;
+}
+
+int st_object_factory(const char *name, const char *method) {
+    @autoreleasepool {
+        Class cls=objc_getClass(name);
+        SEL action=sel_registerName(method);
+        if (!cls || ![cls respondsToSelector:action]) return 0;
+        NSMethodSignature *sig=[cls methodSignatureForSelector:action];
+        return sig && sig.numberOfArguments==3 && sig.methodReturnType[0]=='@'
+            && [sig getArgumentTypeAtIndex:2][0]=='@';
+    }
+}
+
+void *st_call_object_factory(const char *name, const char *method, void *peer, const char *text) {
+    @autoreleasepool {
+        if (!st_object_factory(name,method)) return NULL;
+        Class cls=objc_getClass(name);
+        SEL action=sel_registerName(method);
+        NSInvocation *inv=[NSInvocation invocationWithMethodSignature:[cls methodSignatureForSelector:action]];
+        inv.target=cls;
+        inv.selector=action;
+        id input=text ? [NSString stringWithUTF8String:text] : (__bridge id)peer;
+        [inv setArgument:&input atIndex:2];
+        [inv invoke];
+        __unsafe_unretained id result;
+        [inv getReturnValue:&result];
+        return (__bridge_retained void *)result;
+    }
+}
+
+@implementation CAEmitterBehavior {
+    NSMutableDictionary *_parameters;
+}
++ (instancetype)behaviorWithType:(NSString *)type {
+    CAEmitterBehavior *result=[self new];
+    result->_parameters=[NSMutableDictionary dictionary];
+    result->_type=[type copy];
+    return result;
+}
+- (id)valueForUndefinedKey:(NSString *)key { return _parameters[key]; }
+- (void)setValue:(id)value forUndefinedKey:(NSString *)key {
+    if (value) _parameters[key]=value;
+    else [_parameters removeObjectForKey:key];
+}
+@end
+
+void *st_view_layer(void *handle) {
+    UIView *view=(__bridge UIView *)handle;
+    return (__bridge_retained void *)view.layer;
+}
+
+void st_view_geometry(void *handle, double *f, int write) {
+    UIView *v=(__bridge UIView *)handle;
+    if (write) {
+        v.frame=CGRectMake(f[0],f[1],f[2],f[3]);
+        v.bounds=CGRectMake(f[4],f[5],f[2],f[3]);
+        v.alpha=f[6]; v.hidden=f[7]!=0; v.clipsToBounds=f[8]!=0; v.userInteractionEnabled=f[9]!=0;
+    } else {
+        CGRect r=v.frame;
+        f[0]=r.origin.x; f[1]=r.origin.y; f[2]=r.size.width; f[3]=r.size.height;
+        f[4]=v.bounds.origin.x; f[5]=v.bounds.origin.y;
+        f[6]=v.alpha; f[7]=v.hidden; f[8]=v.clipsToBounds; f[9]=v.userInteractionEnabled;
+    }
+}
+
+void st_layer_geometry(void *handle, double *f, int write) {
+    @autoreleasepool {
+        CALayer *l=(__bridge CALayer *)handle;
+        if (write) {
+            l.cornerRadius=f[0]; l.borderWidth=f[1]; l.masksToBounds=f[2]!=0;
+            l.cornerCurve=f[3]!=0 ? @"continuous" : @"circular";
+        } else {
+            f[0]=l.cornerRadius; f[1]=l.borderWidth; f[2]=l.masksToBounds;
+            f[3]=[l.cornerCurve isEqualToString:@"continuous"];
+        }
+    }
+}
 @implementation UIColor
 + (instancetype)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a {
     UIColor *color = [self new];
@@ -283,7 +363,7 @@ int st_set(void *handle, const char *key, const char *json) {
         NSData *data = [NSData dataWithBytes:json length:strlen(json)];
         NSArray *items = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
         if (![items isKindOfClass:NSArray.class] || items.count != 1) return 0;
-        @try { [(__bridge id)handle setValue:items[0] forKey:@(key)]; return 1; }
+        @try { [(__bridge id)handle setValue:items[0]==NSNull.null ? nil:items[0] forKey:@(key)]; return 1; }
         @catch (NSException *exception) { return 0; }
     }
 }

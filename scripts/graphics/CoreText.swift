@@ -56,7 +56,11 @@ public final class CTFont: Hashable, NSCopying {
     public let familyName: String
     public let fontName: String
     public let italic: Bool
-    public init(pointSize:CGFloat, weight:Weight = .regular, family:String? = nil, italic:Bool = false) {
+    public let width:Width
+    public let features:[String:Int]
+    public init(pointSize:CGFloat, weight:Weight = .regular, family:String? = nil, italic:Bool = false, width:Width = .standard, features:[String:Int]=[:]) {
+        self.width=width
+        self.features=features
         let faces = Faces.configured
         self.pointSize = pointSize
         self.weight = weight
@@ -67,21 +71,22 @@ public final class CTFont: Hashable, NSCopying {
     public convenience init?(name:String,size:CGFloat) {
         let fields = name.split(separator:"-",maxSplits:1)
         guard let family = fields.first else { return nil }
-        self.init(pointSize:size,weight:Weight(rawValue:String(fields.last!)) ?? .regular,
+        let style=String(fields.last!).replacingOccurrences(of:"Italic",with:"")
+        self.init(pointSize:size,weight:Weight(rawValue:style) ?? .regular,
                   family:Faces.configured[name] ?? String(family),italic:name.hasSuffix("Italic"))
     }
     public func copy(with zone: NSZone? = nil) -> Any { self }
-    public func hash(into hasher:inout Hasher) { hasher.combine(fontName); hasher.combine(pointSize) }
+    public func hash(into hasher:inout Hasher) { hasher.combine(fontName); hasher.combine(pointSize); hasher.combine(width); hasher.combine(features) }
     public static func == (lhs:CTFont,rhs:CTFont) -> Bool { lhs.isEqual(rhs) }
     public func isEqual(_ obj: Any?) -> Bool {
         guard let rhs = obj as? CTFont else { return false }
-        return fontName == rhs.fontName && pointSize == rhs.pointSize
+        return fontName == rhs.fontName && pointSize == rhs.pointSize && width == rhs.width && features == rhs.features
     }
     public static func systemFont(ofSize size:CGFloat, weight:Weight = .regular) -> CTFont { CTFont(pointSize:size,weight:weight) }
     public static func boldSystemFont(ofSize size:CGFloat) -> CTFont { systemFont(ofSize:size,weight:.bold) }
     public static func italicSystemFont(ofSize size:CGFloat) -> CTFont { CTFont(pointSize:size,italic:true) }
     public static func monospacedSystemFont(ofSize size:CGFloat, weight:Weight) -> CTFont { CTFont(pointSize:size,weight:weight,family:"monospace") }
-    public func withSize(_ size:CGFloat) -> CTFont { CTFont(pointSize:size,weight:weight,family:familyName,italic:italic) }
+    public func withSize(_ size:CGFloat) -> CTFont { CTFont(pointSize:size,weight:weight,family:familyName,italic:italic,width:width,features:features) }
     private lazy var metrics: STLineInfo = {
         let attr = NSAttributedString(string:"Hg",attributes:[.init("NSFont"):self])
         return Shaping(attr).info
@@ -136,7 +141,8 @@ private final class Shaping {
             let kern = (attrs[.init("NSKern")] as? NSNumber)?.doubleValue ?? 0
             let rise = (attrs[.init("NSBaselineOffset")] as? NSNumber)?.doubleValue ?? 0
             st_text_style(ptr,map.byte[range.location],map.byte[NSMaxRange(range)],
-                          f.familyName,f.pointSize,f.weight.css,f.italic ? 1 : 0,kern,rise)
+                          f.familyName,f.pointSize,f.weight.css,f.italic ? 1 : 0,kern,rise,f.width.rawValue,
+                          f.features.sorted { $0.key<$1.key }.map { "\($0.key)=\($0.value)" }.joined(separator:","))
         }
         info = st_text_shape(ptr,wrap)
     }
@@ -205,7 +211,7 @@ public final class CTRun: NSObject {
             let resolved = String(cString:family)
             let requested = attrs["NSFont"] as? CTFont ?? CTFont.systemFont(ofSize:12)
             if resolved != requested.familyName || attrs["NSFont"] == nil {
-                attrs["NSFont"] = CTFont(pointSize:requested.pointSize,weight:requested.weight,family:resolved,italic:requested.italic)
+                attrs["NSFont"] = CTFont(pointSize:requested.pointSize,weight:requested.weight,family:resolved,italic:requested.italic,width:requested.width,features:requested.features)
             }
         }
         attributes = attrs as NSDictionary
@@ -340,4 +346,120 @@ public func CTLineCreateTruncatedLine(_ line:CTLine,_ width:Double,_ type:CTLine
         } else { high = n-1 }
     }
     return best
+}
+
+public let kNumberSpacingType=6
+public let kMonospacedNumbersSelector=0
+public let kProportionalNumbersSelector=1
+public let kCTFontOpenTypeFeatureTag="CTFeatureOpenTypeTag"
+public let kCTFontOpenTypeFeatureValue="CTFeatureOpenTypeValue"
+public func CTFontCreateWithName(_ name:String,_ size:CGFloat,_ matrix:UnsafePointer<CGAffineTransform>?) -> CTFont {
+    CTFont(name:name,size:size == 0 ? 12:size) ?? CTFont.systemFont(ofSize:size == 0 ? 12:size)
+}
+
+public final class UIFontDescriptor {
+    public struct SymbolicTraits:OptionSet,Hashable {
+        public let rawValue:UInt32
+        public init(rawValue:UInt32) { self.rawValue=rawValue }
+        public static let traitItalic=Self(rawValue:1)
+        public static let traitBold=Self(rawValue:2)
+        public static let traitExpanded=Self(rawValue:32)
+        public static let traitCondensed=Self(rawValue:64)
+        public static let traitMonoSpace=Self(rawValue:1024)
+        public static let traitVertical=Self(rawValue:2048)
+        public static let traitUIOptimized=Self(rawValue:4096)
+    }
+    public struct AttributeName:RawRepresentable,Hashable {
+        public let rawValue:String
+        public init(rawValue:String) { self.rawValue=rawValue }
+        public static let traits=Self(rawValue:"NSFontTraitsAttribute")
+        public static let family=Self(rawValue:"NSFontFamilyAttribute")
+        public static let name=Self(rawValue:"NSFontNameAttribute")
+        public static let size=Self(rawValue:"NSFontSizeAttribute")
+        public static let featureSettings=Self(rawValue:"NSFontFeatureSettingsAttribute")
+    }
+    public struct TraitKey:RawRepresentable,Hashable {
+        public let rawValue:String
+        public init(rawValue:String) { self.rawValue=rawValue }
+        public static let weight=Self(rawValue:"NSFontWeightTrait")
+        public static let width=Self(rawValue:"NSFontWidthTrait")
+        public static let symbolic=Self(rawValue:"NSFontSymbolicTrait")
+    }
+    public struct FeatureKey:RawRepresentable,Hashable {
+        public let rawValue:String
+        public init(rawValue:String) { self.rawValue=rawValue }
+        public static let type=Self(rawValue:"CTFeatureTypeIdentifier")
+        public static let selector=Self(rawValue:"CTFeatureSelectorIdentifier")
+        public static let featureIdentifier=type
+        public static let typeIdentifier=selector
+    }
+    public enum SystemDesign:String { case `default`,rounded,serif,monospaced }
+    public let fontAttributes:[AttributeName:Any]
+    public var pointSize:CGFloat { fontAttributes[.size] as? CGFloat ?? 0 }
+    fileprivate var traits:[TraitKey:Any] { fontAttributes[.traits] as? [TraitKey:Any] ?? [:] }
+    public var symbolicTraits:SymbolicTraits {
+        var result=traits[.symbolic] as? SymbolicTraits ?? []
+        if let weight=traits[.weight] as? CTFont.Weight,weight.css>=700 { result.insert(.traitBold) }
+        return result
+    }
+    public init(fontAttributes:[AttributeName:Any]) { self.fontAttributes=fontAttributes }
+    public convenience init(name:String,size:CGFloat) { self.init(fontAttributes:[.name:name,.size:size]) }
+    public func object(forKey key:AttributeName) -> Any? { fontAttributes[key] }
+    public func addingAttributes(_ attrs:[AttributeName:Any]) -> UIFontDescriptor {
+        var copy=fontAttributes.merging(attrs) { _,right in right }
+        if let update=attrs[.traits] as? [TraitKey:Any] { copy[.traits]=traits.merging(update){ _,r in r } }
+        return UIFontDescriptor(fontAttributes:copy)
+    }
+    public func withSymbolicTraits(_ traits:SymbolicTraits) -> UIFontDescriptor? {
+        var values=self.traits
+        values[.symbolic]=traits
+        if traits.contains(.traitBold) { values[.weight]=CTFont.Weight.bold }
+        else if symbolicTraits.contains(.traitBold) { values[.weight]=CTFont.Weight.regular }
+        if traits.contains(.traitExpanded) { values[.width]=CTFont.Width.expanded }
+        if traits.contains(.traitCondensed) { values[.width]=CTFont.Width.condensed }
+        return addingAttributes([.traits:values])
+    }
+    public func withSize(_ size:CGFloat)->UIFontDescriptor { addingAttributes([.size:size]) }
+    public func withFamily(_ family:String)->UIFontDescriptor { addingAttributes([.family:family]) }
+    public func withDesign(_ design:SystemDesign) -> UIFontDescriptor? {
+        switch design {
+        case .default:return self
+        case .serif:return withFamily("serif")
+        case .monospaced:return withFamily("monospace")
+        case .rounded:
+            guard let family=Faces.configured["Rounded"] else { return nil }
+            return withFamily(family)
+        }
+    }
+}
+
+public extension CTFont {
+    var fontDescriptor:UIFontDescriptor {
+        var flags=UIFontDescriptor.SymbolicTraits()
+        if italic { flags.insert(.traitItalic) }
+        if familyName=="monospace" { flags.insert(.traitMonoSpace) }
+        let traits:[UIFontDescriptor.TraitKey:Any]=[.symbolic:flags,.weight:weight,.width:width]
+        let settings:[[String:Any]]=features.map { [kCTFontOpenTypeFeatureTag:$0.key,kCTFontOpenTypeFeatureValue:$0.value] }
+        return UIFontDescriptor(fontAttributes:[.family:familyName,.size:pointSize,.traits:traits,.featureSettings:settings])
+    }
+    convenience init(descriptor:UIFontDescriptor,size:CGFloat) {
+        let flags=descriptor.symbolicTraits
+        let width=descriptor.traits[.width] as? Width ?? .standard
+        let weight=descriptor.traits[.weight] as? Weight ?? (flags.contains(.traitBold) ? .bold:.regular)
+        let family=descriptor.fontAttributes[.family] as? String ?? descriptor.fontAttributes[.name] as? String
+        var features=[String:Int]()
+        if let settings=descriptor.fontAttributes[.featureSettings] as? [[String:Any]] {
+            for setting in settings {
+                if let tag=setting[kCTFontOpenTypeFeatureTag] as? String,tag.utf8.count==4,
+                   let n=setting[kCTFontOpenTypeFeatureValue] as? Int { features[tag]=n }
+                if setting[UIFontDescriptor.FeatureKey.type.rawValue] as? Int == kNumberSpacingType {
+                    let fixed=setting[UIFontDescriptor.FeatureKey.selector.rawValue] as? Int == kMonospacedNumbersSelector
+                    features[fixed ? "tnum":"pnum"]=1
+                }
+            }
+        }
+        let s=size != 0 ? size:(descriptor.pointSize != 0 ? descriptor.pointSize:12)
+        self.init(pointSize:s,weight:weight,family:flags.contains(.traitMonoSpace) ? "monospace":family,
+                  italic:flags.contains(.traitItalic),width:width,features:features)
+    }
 }

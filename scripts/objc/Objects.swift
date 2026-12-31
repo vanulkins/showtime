@@ -2,7 +2,7 @@ import Foundation
 import STBridge
 
 /// An owned GNUstep object. Values cross the runtime boundary as UTF-8 data.
-public final class STObject {
+open class STObject:NSObject {
     public let handle: UnsafeMutableRawPointer
 
     public init(retained: UnsafeMutableRawPointer?) {
