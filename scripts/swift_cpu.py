@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 import source_art
+import swift_bundle
 from media_io import save_json, sha256
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 from repo_ui import Checkout
@@ -113,7 +114,7 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
         flags.extend(graphics_cpu.build(folder, env))
         env["ST_IMAGE_IO"] = str(BRIDGE.with_name("swift_images.py").resolve())
         framework_files["CoreGraphics"].append(graphics_cpu.ROOT / "Canvas.swift")
-        for name in ("CoreText", "UniformTypeIdentifiers", "ImageIO"):
+        for name in ("CoreText", "UniformTypeIdentifiers", "ImageIO", "CoreImage"):
             framework_files[name] = [graphics_cpu.ROOT / (name + ".swift")]
     framework_files["UIKit"] = [BRIDGE, BRIDGE.parent / "swift/Actions.swift"]
     if graphics:
@@ -219,7 +220,17 @@ def execute(
             ST_HEIGHT=str(spec["viewport"][1]),
             ST_SCALE=str(scale),
         )
-        extra = objc_cpu.build(repo, spec["objectiveC"], folder, hashes, env)
+        extra = objc_cpu.build(
+            repo,
+            spec["objectiveC"],
+            folder,
+            hashes,
+            env,
+            consumers=[
+                program,
+                *[s for items in module_inputs.values() for s in items],
+            ],
+        )
         if extra.keys() & module_inputs.keys():
             raise ValueError("Choose distinct Swift and Objective-C module names")
         module_inputs = {**extra, **module_inputs}
@@ -249,6 +260,7 @@ def execute(
         if module_inputs is None
         else compile_modules(swift, folder, env, module_inputs, lower, graphics)
     )
+    command = swift_bundle.mount(folder, command)
     result = subprocess.run(
         command,
         cwd=folder,
@@ -279,7 +291,7 @@ def rgba(values):
 
 
 def draw(tree, scale, repo, assets, fonts, used):
-    def paint(node, parent, depth, canvas, backdrops=()):
+    def paint(node, parent, depth, canvas, backdrops=(), resolved=frozenset()):
         if depth > 64:
             raise ValueError("Too many nested views")
         if node["hidden"] or node["alpha"] <= 0:
@@ -313,6 +325,32 @@ def draw(tree, scale, repo, assets, fonts, used):
             shape = (0, 0, width - 1, height - 1)
             radius = round(scale * node["radius"])
             surface = Image.new("RGBA", size)
+            if ("glass" in node or "glassSpacing" in node) and id(node) not in resolved:
+                import swift_material
+
+                cluster = swift_material.cluster(node, scale, size)
+                if cluster:
+                    effect, shapes, ids = cluster
+                    resolved = resolved | ids
+                    surface = swift_material.glass(
+                        (*backdrops, canvas),
+                        (left, top, width, height),
+                        scale,
+                        effect,
+                        shapes,
+                        node["glassSpacing"] * scale,
+                    )
+                elif "glass" in node:
+                    shapes = [
+                        ((0, 0, width, height), swift_material.radii(node, scale))
+                    ]
+                    surface = swift_material.glass(
+                        (*backdrops, canvas),
+                        (left, top, width, height),
+                        scale,
+                        node["glass"],
+                        shapes,
+                    )
             if "material" in node:
                 from PIL import ImageEnhance
 
@@ -363,6 +401,11 @@ def draw(tree, scale, repo, assets, fonts, used):
                         im = ImageOps.contain(im, size, method=Image.Resampling.LANCZOS)
                     else:
                         im = im.resize(size, Image.Resampling.LANCZOS)
+                elif suffix == ".pdf" and node["mode"] in (
+                    "scaleToFill",
+                    "scaleAspectFill",
+                ):
+                    im = source_art.decode(data, suffix, size, pdf_mode=node["mode"])
                 elif node["mode"] == "scaleAspectFit":
                     im = source_art.decode(data, suffix, size)
                 else:
@@ -394,23 +437,69 @@ def draw(tree, scale, repo, assets, fonts, used):
                     )
                     font.set_variation_by_name(weight)
                     used["fallback:Inter"] = sha256(source_art.FONT)
+                x, y, w, h = 0, 0, width, height
+                if "textRect" in node:
+                    x, y, w, h = (round(scale * v) for v in node["textRect"])
                 anchor, offset = {
                     "left": ("lm", 0),
                     "natural": ("lm", 0),
-                    "center": ("mm", width / 2),
-                    "right": ("rm", width),
+                    "center": ("mm", w / 2),
+                    "right": ("rm", w),
                 }[node["alignment"]]
-                ImageDraw.Draw(surface).text(
-                    (offset, height / 2),
-                    node["text"],
-                    font=font,
-                    anchor=anchor,
-                    fill=rgba(node["color"]),
-                )
+                if w * h > 12000000 or max(w, h) > 16384:
+                    raise ValueError("Oversized text rectangle")
+                if w > 0 and h > 0:
+                    layer = Image.new("RGBA", (w, h))
+                    draw_text = ImageDraw.Draw(layer)
+                    value = node["text"]
+                    if "selection" in node:
+                        # UIKit's NSRange counts UTF-16 code units, not Python characters.
+                        loc, length = node["selection"]
+                        raw = value.encode("utf-16-le")
+                        origin = offset - (font.getlength(value) * offset / w)
+                        color = rgba(node.get("cursorColor", [0, 0.478, 1, 1]))
+                        start = origin + font.getlength(
+                            raw[: 2 * loc].decode("utf-16-le")
+                        )
+                        line = min(h, round(node["fontSize"] * scale * 1.2))
+                        top_edge = (h - line) // 2
+                        if length:
+                            end = origin + font.getlength(
+                                raw[: 2 * (loc + length)].decode("utf-16-le")
+                            )
+                            color = (*color[:3], 48)
+                        else:
+                            thickness = max(1, round(2 * scale))
+                            start = min(start, w - thickness)
+                            end = start + thickness
+                        draw_text.rectangle(
+                            (start, top_edge, max(start, end - 1), top_edge + line - 1),
+                            fill=color,
+                        )
+                    draw_text.text(
+                        (offset, h / 2),
+                        value,
+                        font=font,
+                        anchor=anchor,
+                        fill=rgba(node["color"]),
+                    )
+                    surface.alpha_composite(layer, (x, y))
+            if "corners" in node and "glass" not in node and not node["clip"]:
+                import swift_material
+
+                rounded = swift_material.mask(size, swift_material.radii(node, scale))
+                surface.putalpha(ImageChops.multiply(surface.getchannel("A"), rounded))
             canvas.alpha_composite(surface, (left, top))
         ox, oy = node.get("origin", (0, 0))
         for child in node["children"]:
-            paint(child, (pos[0] - ox, pos[1] - oy), depth + 1, canvas, backdrops)
+            paint(
+                child,
+                (pos[0] - ox, pos[1] - oy),
+                depth + 1,
+                canvas,
+                backdrops,
+                resolved,
+            )
         if min(width, height) > 0 and node["border"] > 0 and "stroke" in node:
             border = Image.new("RGBA", size)
             ImageDraw.Draw(border).rounded_rectangle(
@@ -424,7 +513,14 @@ def draw(tree, scale, repo, assets, fonts, used):
             alpha = canvas.getchannel("A")
             if node["clip"]:
                 mask = Image.new("L", canvas.size)
-                if min(width, height) > 0:
+                if min(width, height) > 0 and "corners" in node:
+                    import swift_material
+
+                    mask.paste(
+                        swift_material.mask(size, swift_material.radii(node, scale)),
+                        (left, top),
+                    )
+                elif min(width, height) > 0:
                     ImageDraw.Draw(mask).rounded_rectangle(
                         (left, top, left + width - 1, top + height - 1),
                         radius,
@@ -693,7 +789,29 @@ def render(repo, spec, out, host=None, modules=False):
                         for path in files
                     ]
                 metadata["libraries"] = libraries
-                inputs["AppHost"] = [repo.read(path) for path in spec["sources"]]
+                if spec.get("resources"):
+                    swift_bundle.stage(repo, spec["resources"], folder, used)
+                    metadata["resources"] = spec["resources"]
+                co_located = []
+                host_file = spec.get("hostFile")
+                if host_file:
+                    owners = [
+                        name for name, paths in libraries.items() if host_file in paths
+                    ]
+                    if len(owners) != 1:
+                        raise ValueError(
+                            "Select exactly one host file already in the build"
+                        )
+                    module = owners[0]
+                    co_located = inputs.pop(module)
+                    code = co_located.pop(libraries[module].index(host_file))
+                    # Preserve Swift file-private and module-private access without
+                    # rewriting declarations to public or replacing dependencies.
+                    program = code + "\n" + program
+                    metadata["hostFile"] = host_file
+                inputs["AppHost"] = co_located + [
+                    repo.read(path) for path in spec["sources"]
+                ]
             graphics = False
             if modules:
                 import graphics_cpu
@@ -831,16 +949,35 @@ def main():
     parser.add_argument(
         "--cache", type=Path, help="Private directory for reusable Swift build products"
     )
+    parser.add_argument(
+        "--mount",
+        help="Mount controller:Type, view:Type or node:Type from the entry module",
+    )
+    parser.add_argument("--events", type=Path, help="JSON gesture timeline for --mount")
     args = parser.parse_args()
     if args.cache:
         os.environ["SHOWTIME_SWIFT_CACHE"] = str(args.cache.expanduser().resolve())
-    if args.modules and not args.host:
+    if args.events and not args.mount:
+        parser.error("--events requires --mount")
+    if args.mount and (args.host or args.probe):
+        parser.error("Choose --mount, --host or --probe")
+    if args.modules and not (args.host or args.mount):
         parser.error("--modules requires --host")
     if args.host and args.probe:
         parser.error("Choose either --host or --probe")
     spec = json.loads(args.spec.read_text())
     repo = Checkout(args.checkout, spec["repository"], spec["revision"])
-    if args.probe:
+    if args.mount:
+        import swift_mount
+
+        events = json.loads(args.events.read_text()) if args.events else None
+        program = swift_mount.host(spec, args.mount, events)
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Path(tmp) / "Mount.swift"
+            host.write_text(program)
+            render(repo, spec, args.out, host, True)
+        (args.out / "ui-sources" / "Mount.swift").write_text(program)
+    elif args.probe:
         probe(repo, spec, args.probe, args.out)
     else:
         render(repo, spec, args.out, args.host, args.modules)

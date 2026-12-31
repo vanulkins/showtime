@@ -98,7 +98,7 @@ def required(program, inputs):
     import re
 
     dependency = re.compile(
-        r"(?m)^\s*(?:@_exported\s+)?import\s+(?:CoreText|ImageIO|UniformTypeIdentifiers|AVFoundation|QuartzCore)\b"
+        r"(?m)^\s*(?:@_exported\s+)?import\s+(?:CoreImage|CoreText|ImageIO|UniformTypeIdentifiers|AVFoundation|QuartzCore)\b"
     )
     return bool(
         dependency.search(program)

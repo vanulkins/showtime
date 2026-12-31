@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from PIL import Image, ImageColor, ImageDraw, ImageFont
+from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
 
 FONT = Path(__file__).resolve().parents[1] / "assets/inter/Inter.ttf"
 
@@ -23,15 +23,23 @@ def dimensions(dims):
     return tuple(dims)
 
 
-def decode(data, suffix, size, frame=0, tint=None):
+def decode(data, suffix, size, frame=0, tint=None, *, pdf_mode="scaleAspectFit"):
     width, height = dimensions(size)
     if suffix == ".pdf":
         import pypdfium2 as pdf
         with pdf.PdfDocument(data) as doc:
             page = doc[0]
-            ratio = min(width / page.get_width(), height / page.get_height())
+            fit = min if pdf_mode == "scaleAspectFit" else max
+            ratio = fit(width / page.get_width(), height / page.get_height())
+            if ratio ** 2 * page.get_width() * page.get_height() > 32000000:
+                raise ValueError("Oversized PDF render")
+
             bitmap = page.render(scale=ratio, fill_color=(0, 0, 0, 0))
             im = bitmap.to_pil().convert("RGBA").copy()
+            if pdf_mode == "scaleToFill":
+                im = im.resize(size, Image.Resampling.LANCZOS)
+            elif pdf_mode == "scaleAspectFill":
+                im = ImageOps.fit(im, size, method=Image.Resampling.LANCZOS)
     elif suffix == ".svg":
         from resvg_py import svg_to_bytes
         svg = data.decode()

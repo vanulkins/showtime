@@ -417,7 +417,31 @@ public final class CGContext {
     public func setShadow(offset:CGSize,blur:CGFloat,color:CGColor?) {
         paint.shadow = color.map { (offset,blur,$0) }
     }
-    public func beginPath() { cairo_new_path(raw) }
+    private var groupAlpha=[CGFloat]()
+    private var strokeAsPath=false
+    public func beginTransparencyLayer(auxiliaryInfo:NSDictionary?) {
+        groupAlpha.append(paint.alpha)
+        cairo_push_group(raw)
+        saveGState()
+        paint.alpha=1
+        paint.shadow=nil
+        cairo_set_operator(raw,CAIRO_OPERATOR_OVER)
+    }
+    public func beginTransparencyLayer(in rect:CGRect,auxiliaryInfo:NSDictionary?) {
+        beginTransparencyLayer(auxiliaryInfo:auxiliaryInfo)
+        clip(to:rect)
+    }
+    public func endTransparencyLayer() {
+        guard let opacity=groupAlpha.popLast() else { return }
+        restoreGState()
+        cairo_pop_group_to_source(raw)
+        cairo_paint_with_alpha(raw,opacity)
+        exportPixels?()
+    }
+    // Preserve the stroke coverage for a subsequent clip or fill. Cairo
+    // provides the exact antialiasing, dash pattern, joins and end caps.
+    public func replacePathWithStrokedPath() { strokeAsPath=true }
+    public func beginPath() { strokeAsPath=false; cairo_new_path(raw) }
     public func closePath() { cairo_close_path(raw) }
     public func move(to p:CGPoint) { cairo_move_to(raw,p.x,p.y) }
     public func addLine(to p:CGPoint) { cairo_line_to(raw,p.x,p.y) }
@@ -462,6 +486,17 @@ public final class CGContext {
     }
     public func addPath(_ path:CGPath) { for command in path.commands { command.replay(self) } }
     public func clip(using rule:CGPathFillRule = .winding) {
+        if strokeAsPath {
+            strokeAsPath=false
+            cairo_push_group_with_content(raw,CAIRO_CONTENT_ALPHA)
+            cairo_set_source_rgba(raw,1,1,1,1)
+            cairo_stroke(raw)
+            if let pattern=cairo_pop_group(raw) {
+                cairo_push_group(raw)
+                masks.append((stack.count,pattern))
+            }
+            return
+        }
         cairo_set_fill_rule(raw,rule == .evenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING)
         cairo_clip(raw)
     }
@@ -474,6 +509,7 @@ public final class CGContext {
     }
     public func fillPath(using rule: CGPathFillRule = .winding) {
         source(paint.fill)
+        if strokeAsPath { strokeAsPath=false; cairo_stroke(raw); exportPixels?(); return }
         cairo_set_fill_rule(raw,rule == .evenOdd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING)
         cairo_fill(raw)
         exportPixels?()
@@ -562,18 +598,8 @@ public extension CGContext {
     func addArc(tangent1End p:CGPoint,tangent2End q:CGPoint,radius:CGFloat) {
         var x = 0.0, y = 0.0
         cairo_get_current_point(raw,&x,&y)
-        let a = CGPoint(x:x-p.x,y:y-p.y), b = CGPoint(x:q.x-p.x,y:q.y-p.y)
-        let m = hypot(a.x,a.y), n = hypot(b.x,b.y)
-        let cross = a.x*b.y-a.y*b.x
-        guard radius > 0, m > 0, n > 0, abs(cross) > m*n*1e-10 else { addLine(to:p); return }
-        let angle = acos(max(-1,min(1,(a.x*b.x+a.y*b.y)/(m*n))))
-        let d = radius / tan(angle/2)
-        let start = CGPoint(x:p.x+a.x*d/m,y:p.y+a.y*d/m)
-        let end = CGPoint(x:p.x+b.x*d/n,y:p.y+b.y*d/n)
-        let r = cross > 0 ? radius : -radius
-        let center = CGPoint(x:start.x-a.y*r/m,y:start.y+a.x*r/m)
-        addArc(center:center,radius:radius,startAngle:atan2(start.y-center.y,start.x-center.x),
-               endAngle:atan2(end.y-center.y,end.x-center.x),clockwise:cross>0)
+        guard let (center,start,end,clockwise)=stTangent(x,y,p,q,radius) else { addLine(to:p); return }
+        addArc(center:center,radius:radius,startAngle:start,endAngle:end,clockwise:clockwise)
     }
 }
 
@@ -707,3 +733,26 @@ public func STGraphicsTypeID(_ value:Any)->UInt {
 public func CGAffineTransformMakeScale(_ x:CGFloat,_ y:CGFloat)->CGAffineTransform { CGAffineTransform(scaleX:x,y:y) }
 public func CGAffineTransformMakeTranslation(_ x:CGFloat,_ y:CGFloat)->CGAffineTransform { CGAffineTransform(translationX:x,y:y) }
 public func CGAffineTransformMakeRotation(_ a:CGFloat)->CGAffineTransform { CGAffineTransform(rotationAngle:a) }
+
+
+private func stTangent(_ x:CGFloat,_ y:CGFloat,_ p:CGPoint,_ q:CGPoint,_ radius:CGFloat) -> (CGPoint,CGFloat,CGFloat,Bool)? {
+        let a = CGPoint(x:x-p.x,y:y-p.y), b = CGPoint(x:q.x-p.x,y:q.y-p.y)
+        let m = hypot(a.x,a.y), n = hypot(b.x,b.y)
+        let cross = a.x*b.y-a.y*b.x
+        guard radius > 0, m > 0, n > 0, abs(cross) > m*n*1e-10 else { return nil }
+        let angle = acos(max(-1,min(1,(a.x*b.x+a.y*b.y)/(m*n))))
+        let d = radius / tan(angle/2)
+        let start = CGPoint(x:p.x+a.x*d/m,y:p.y+a.y*d/m)
+        let end = CGPoint(x:p.x+b.x*d/n,y:p.y+b.y*d/n)
+        let r = cross > 0 ? radius : -radius
+        let center = CGPoint(x:start.x-a.y*r/m,y:start.y+a.x*r/m)
+        return (center,atan2(start.y-center.y,start.x-center.x),atan2(end.y-center.y,end.x-center.x),cross>0)
+}
+
+public extension CGMutablePath {
+    func addArc(tangent1End p:CGPoint,tangent2End q:CGPoint,radius:CGFloat) {
+        let x=currentPoint.x,y=currentPoint.y
+        guard let (center,start,end,clockwise)=stTangent(x,y,p,q,radius) else { addLine(to:p); return }
+        addArc(center:center,radius:radius,startAngle:start,endAngle:end,clockwise:clockwise)
+    }
+}

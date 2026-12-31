@@ -1,6 +1,7 @@
 """Import Objective-C value objects through real initializers and inheritance."""
 
 from collections import defaultdict
+import re
 
 from objc_cpu import identifier
 from objc_exports import SCALAR, split_type
@@ -36,6 +37,17 @@ def initializer(module, cls, method, types):
             decl.append("const char *" + key)
             fields.append(key)
             value = f"({key} ? [NSString stringWithUTF8String:{key}] : nil)"
+        elif re.fullmatch(r"NSDictionary\s*<NSString \*,\s*NSString \*> \*",kind):
+            swift="[String:String]"+("?" if optional else "")
+            decl.append("const char *"+key)
+            encoded='String(decoding: try! JSONEncoder().encode('+('$0' if optional else key)+'),as:UTF8.self)'
+            fields.append(key+'.map { '+encoded+' }' if optional else encoded)
+            value=f"({key} ? [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:{key} length:strlen({key})] options:0 error:NULL] : nil)"
+        elif kind=="NSRange":
+            swift="NSRange"
+            decl.extend([f"unsigned long {key}_start",f"unsigned long {key}_end"])
+            fields.extend([f"UInt({key}.location)",f"UInt({key}.length)"])
+            value=f"NSMakeRange({key}_start,{key}_end)"
         elif kind in ("CGPoint", "CGSize", "CGRect"):
             swift = kind
             parts = {

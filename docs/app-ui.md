@@ -63,7 +63,28 @@ python "$SHOWTIME/scripts/swift_plan.py" app spec.json --revision "$REVISION" \
 
 The planner reads Git blobs, Xcode target membership, common Swift package declarations and literal Bazel library rules. It does not evaluate manifests, scripts, macros or generators. Repeat `--entry` for additional targets. Choose `--build xcode`, `swiftpm` or `bazel` if a checkout has multiple project systems. `--inspect all` follows literal asset references in the resolved Swift files, which can be expensive in a partial clone. Use `--asset NAME` for runtime-selected names. Catalog namespaces, device idiom, appearance and scale determine the variant. Check the build configuration, resolution.unresolved, target membership and generated dependencies. Resolve any missing inputs using project code. Inspect the actual source for branches selected at runtime.
 
-For the generated plan, import the entry module in a host, instantiate the real type and run the module command below. Do not copy the class into a separate implementation. If there is no supported manifest, select the source files in dependency order. A spec can omit roots to instantiate all direct supported subclasses in those files. Supply the actual paths, app values, full revision and viewport. Example shape:
+#### Direct mount
+
+Start with the exact class from the entry module. Use a controller with a zero-argument initializer, a view with init(frame:), or a display node with init(). The window owns the controller lifecycle. View and node mounts exercise only the selected subtree. Review the resolved sources before enabling execution. Set CLASS to the class name without parentheses.
+
+```bash
+python "$SHOWTIME/scripts/swift_cpu.py" app spec.json baseline \
+  --mount "controller:$CLASS" --execute-reviewed --cache "$CACHE"
+```
+
+Use `view:$CLASS` or `node:$CLASS` for the other constructors. Omit --events to capture the initial state. For interaction pass --events events.json with an ordered list like the one below. Choose actual hit points from the baseline layout in logical points. Wait counts are ticks at 60 Hz. Type dispatches one insertion to the focused control. Split typing into steps to show intermediate values.
+
+```json
+[["sample","start"],["down",45,90],["wait",5],["up"],["wait",15],["sample","opened"]]
+```
+
+Add ["move",x,y] between down and up for a drag. Use ["type","A"] after focusing a field. Inspect the emitted ui-sources/Mount.swift, layout.json and images. A touch may miss or the product may reject input. Compare actual content and callbacks after every gesture. Samples are key states. Capture real in-between states to film motion. This driver does not initialize accounts, implement a keyboard or supply missing product services.
+
+For large targets use --focus with the entry declaration name. Keep libraries whose full module semantics matter with repeated --complete MODULE. Use --host-file PATH for a private type. Use --input Module.Record=factory:property,property to project specific values from an immutable record built by an actual factory. Inspect the selected fields, conditional branches and omitted dependencies. Compare to the whole module when possible. Use --resource bundle/path=repo/path for generated or localized resources. Run reviewed generators separately in the isolated checkout and commit outputs privately before replanning. The planner resolves bounded numbered lists of source files without running BUILD instructions.
+
+#### Custom initialization
+
+If direct construction is unavailable, import the entry module in a host, instantiate the real type with project inputs and run the module command below. Do not copy the class into a separate implementation. If there is no supported manifest, select the source files in dependency order. A spec can omit roots to instantiate all direct supported subclasses in those files. Supply the actual paths, app values, full revision and viewport. Example shape:
 
 ```
 {"app":"Example","repository":"https://github.com/example/app","revision":"FULL_SHA",
@@ -182,7 +203,7 @@ Advance the 60 Hz host one tick per `STClock.advance()`. Sample explicitly at th
 
 ### Building the optional runtime
 
-Use Swift with clang, dispatch and BlocksRuntime. Set SHOWTIME_SWIFT_ROOT to the toolchain usr directory if outside ~/.local/opt/showtime-swift/tool/usr. Install a C/C++ toolchain with development headers, CMake, Ninja, GNU Make, pkg-config, robin-map and libffi headers. The following minimal GNUstep build is intended for offline UI computation. TLS, ICU, XML and XSLT are disabled. Use an empty working directory and a fresh user prefix. Review upstream sources before building.
+Use Swift with clang, dispatch and BlocksRuntime. Set SHOWTIME_SWIFT_ROOT to the toolchain usr directory if outside ~/.local/opt/showtime-swift/tool/usr. Install a C/C++ toolchain with development headers, CMake, Ninja, GNU Make, pkg-config, robin-map and libffi headers. The following minimal GNUstep build is intended for offline UI computation. Install ICU development headers (libicu-dev on Debian) for regular expressions and localization. TLS, XML and XSLT are disabled. Mixed builds require a C++17 toolchain and matching libstdc++ development files. The bridge compiles .mm, .cc and .cpp separately and uses the public C or Objective-C boundary. It honors literal -fno-objc-arc on Objective-C library targets. Arbitrary C++ APIs and external archives still require integration. Use an empty working directory and a fresh user prefix. Review upstream sources before building.
 
 ```sh
 set -eu
@@ -205,6 +226,6 @@ cmake -G Ninja -B build -S libobjc2 -DCMAKE_INSTALL_PREFIX="$PREFIX" -DGNUSTEP_I
 ninja -C build -j1 install
 (cd tools-make && ./configure --prefix="$PREFIX" --with-layout=fhs --with-library-combo=ng-gnu-gnu --enable-objc-arc --with-runtime-abi=gnustep-2.0 && make -j1 install)
 export GNUSTEP_MAKEFILES="$PREFIX/share/GNUstep/Makefiles"
-(cd libs-base && ./configure --prefix="$PREFIX" --disable-tls --disable-icu --disable-libdispatch --disable-xslt --disable-xml && make -j1 debug=no messages=no install)
+(cd libs-base && ./configure --prefix="$PREFIX" --disable-tls --enable-icu --disable-libdispatch --disable-xslt --disable-xml && make -j1 debug=no messages=no install)
 python -m unittest discover -s "$SHOWTIME/tests" -p test_objc_cpu.py -v
 ```

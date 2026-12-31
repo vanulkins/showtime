@@ -15,6 +15,7 @@ import zlib
 from collections import defaultdict
 from pathlib import Path
 
+import swift_imports
 import swift_inputs
 import swift_sources
 from swift_build import cache_root, signature
@@ -108,6 +109,26 @@ class Reader:
                         )
                     os.replace(out.name, self.cache / self.tree.blobs[p])
                 yield p, record
+
+
+def matches_initializer(receiver,signatures,calls):
+    """Match actual labels. Empty/default arguments and trailing closures
+    are resolved conservatively. Swift performs the final overload choice.
+    """
+    for call in calls:
+        if not call.startswith("@init:"):continue
+        _,target,labels=call.split(":",2)
+        if target not in ("*",receiver):continue
+        supplied=labels.split(",") if labels else []
+        for parameters in signatures:
+            i=0
+            for param in parameters:
+                if i<len(supplied) and supplied[i] in ("*",param.removesuffix("?")):
+                    i+=1
+                elif not param.endswith("?"):break
+            else:
+                if i==len(supplied):return True
+    return False
 
 
 class Unit:
@@ -220,18 +241,10 @@ class Unit:
                 receiver = entry["names"][0].split("<")[0]
                 if "." in receiver and receiver.split(".")[0] not in direct:
                     return False
-                # A type reference alone does not require every imported
-                # library's unrelated extensions to a foreign type.
-                if (
-                    receiver not in self.symbols
-                    and not (members.intersection(entry["names"][1:]) - {"init"})
-                    and not (
-                        entry["conformance"]
-                        and direct.intersection(entry["lookups"]) - {receiver}
-                        and receiver in explicit
-                    )
-                ):
-                    return False
+                exposes=members.intersection(entry["names"][1:])-{"init"}
+                if not exposes and not (entry["conformance"] and receiver in self.symbols):
+                    if not matches_initializer(receiver,entry.get("initializers",[]),members):
+                        return False
             if loc in self.serialization and not (
                 {"encode", "decode", "encodeIfPresent", "decodeIfPresent"} & members
                 or {"Codable", "Encodable", "Decodable"} & direct
@@ -306,6 +319,7 @@ def reduce_graph(
 ):
     projections = swift_inputs.parse(inputs)
     applied = []
+    namespaces=[]
     original_files = sum(map(len, libraries.values()))
     whole = set(complete)
     wanted = defaultdict(set)
@@ -344,6 +358,7 @@ def reduce_graph(
         selected = {}
         imported = defaultdict(set)
         native_names = set()
+        headers=swift_imports.NativeHeaders(tree,native)
         for module, files in reversed(list(libraries.items())):
             if module not in modules and module not in wanted:
                 continue
@@ -370,6 +385,9 @@ def reduce_graph(
                 info = swift_inputs.project(u, request, fields[module])
                 applied.append({"module": module, **info})
                 wanted[module].update((info["type"], info["factory"]))
+            if not names[module] and not rootfiles:
+                scoped=swift_inputs.narrow_scopes(u,wanted[module],fields[module])
+                namespaces.extend({"module":module,**scope} for scope in scoped)
             picks = u.choose(
                 wanted[module], fields[module], roots=rootfiles, explicit=names[module]
             )
@@ -389,8 +407,9 @@ def reduce_graph(
                     if dep in libraries and dep != module:
                         wanted[dep].update(record["lookups"])
                         fields[dep].update(record["fields"])
-                    elif dep in native:
-                        native_names.add(dep)
+                    elif dep in native and dep not in native_names:
+                        headers.names[dep].update(record["lookups"])
+                        headers.fields[dep].update(record["fields"])
             selected[module] = [p for p in files if p in locations]
         if projections:
             raise ValueError(
@@ -398,6 +417,8 @@ def reduce_graph(
                 + ", ".join(sorted(projections))
             )
 
+        for dep in headers.names:
+            if headers.used(dep):native_names.add(dep)
         # Include transitive native dependencies. A category may be installed by +load.
         def add_native(key):
             node = graph.targets[key]
@@ -417,6 +438,7 @@ def reduce_graph(
                 add_native(key)
         recipes = {}
         active = set(selected) | native_names | set(frameworks)
+        inactive=set()
         for module, files in selected.items():
             if module in whole:
                 continue
@@ -429,9 +451,11 @@ def reduce_graph(
                     x
                     for x in record["importSites"]
                     if x["name"] in active
-                    or x["name"] not in libraries
-                    and x["name"] not in native
+                    or x["exported"]
+                    or x["name"] not in libraries and x["name"] not in native
+                    and any(x["name"] in d["lookups"] for d in decls)
                 ]
+                inactive.update(x["name"] for x in record["importSites"] if x not in imports)
                 ranges = sorted([d["start"], d["end"]] for d in [*decls, *imports])
                 merged = []
                 for a, b in ranges:
@@ -448,6 +472,8 @@ def reduce_graph(
         bound = {n: v for n, v in native.items() if n in native_names}
         report = {
             "inputs": applied,
+            "omittedImports":sorted(inactive),
+            "namespaces":namespaces,
             "symbols": list(focus),
             "allFiles": original_files,
             "selectedFiles": sum(map(len, compact.values())),

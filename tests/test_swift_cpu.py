@@ -184,6 +184,20 @@ field.delegate = gate
 field.insertText("x")
 field.insertText("A")
 precondition(field.text=="A")
+field.insertText("👩🏽‍💻")
+field.deleteBackward()
+precondition(field.text=="A")
+field.selectAll(nil)
+field.insertText("x")
+precondition(field.text=="A")
+field.insertText("150")
+precondition(field.text=="150")
+field.selectAll(nil)
+field.deleteBackward()
+field.deleteBackward()
+precondition(field.text=="")
+field.autocorrectionType = .no
+field.autocapitalizationType = .none
 let root = Container()
 root.frame = CGRect(x:0,y:0,width:100,height:218)
 root.backgroundColor = .white

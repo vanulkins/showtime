@@ -542,3 +542,61 @@ ST_SINGLETON(sharedApplication)
 @implementation UITextView
 - (void)unmarkText { self.selectedRange=NSMakeRange(self.selectedRange.location,0); }
 @end
+
+// Resolve the method using GNUstep's own calling convention. A Swift closure
+// never calls an Objective-C IMP or treats a Swift class as an Objective-C Class.
+void *st_class_object(const char *name) {
+    return (__bridge_retained void *)objc_getClass(name);
+}
+int st_method_exists(void *target, const char *name) {
+    @autoreleasepool {
+        if (!target || !name) return 0;
+        return [(__bridge id)target respondsToSelector:sel_registerName(name)];
+    }
+}
+
+int st_method_invoke(void *target,const char *selector,const STInvocationArgument *args,
+                     unsigned long count,void *output,unsigned long capacity,int object) {
+    @autoreleasepool {
+        if (!st_method_exists(target,selector)) return 0;
+        id receiver=(__bridge id)target;
+        SEL action=sel_registerName(selector);
+        NSMethodSignature *sig=[receiver methodSignatureForSelector:action];
+        if (!sig || sig.numberOfArguments!=count+2) return 0;
+        const char *ret=sig.methodReturnType;
+        while (*ret && strchr("rnNoORV", *ret)) ++ret;
+        if (object ? (*ret!='@' && *ret!='#') : (*ret=='@' || *ret=='#')) return 0;
+        if (*ret!='v' && (capacity<sig.methodReturnLength || !output)) return 0;
+        NSInvocation *inv=[NSInvocation invocationWithMethodSignature:sig];
+        inv.target=receiver;
+        inv.selector=action;
+        NSMutableArray *keepers=[NSMutableArray array];
+        for (NSUInteger i=0;i<count;++i) {
+            NSUInteger index=i+2;
+            const char *tag=[sig getArgumentTypeAtIndex:index];
+            while (*tag && strchr("rnNoORV",*tag)) ++tag;
+            STInvocationArgument arg=args[i];
+            if (*tag=='@' || *tag=='#') {
+                id value;
+                if (arg.kind==1) value=(__bridge id)arg.value;
+                else if (arg.kind==2) value=[[NSString alloc] initWithBytes:arg.value length:arg.count encoding:NSUTF8StringEncoding];
+                else return 0;
+                if (value) [keepers addObject:value];
+                [inv setArgument:&value atIndex:index];
+            } else {
+                NSUInteger n=0;
+                NSGetSizeAndAlignment(tag,&n,NULL);
+                if (arg.kind!=0 || !arg.value || arg.count!=n) return 0;
+                [inv setArgument:(void *)arg.value atIndex:index];
+            }
+        }
+        [inv invoke];
+        if (object) {
+            __unsafe_unretained id result=nil;
+            [inv getReturnValue:&result];
+            *(void **)output=(__bridge_retained void *)result;
+        } else if (*ret!='v') [inv getReturnValue:output];
+        (void)[keepers count];
+        return 1;
+    }
+}

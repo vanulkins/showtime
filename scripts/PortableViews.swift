@@ -29,7 +29,8 @@ public final class UIColor: Hashable {
     convenience init(white: CGFloat, alpha: CGFloat) {
         self.init(red: white, green: white, blue: white, alpha: alpha)
     }
-    convenience init(rgb: UInt32, alpha: CGFloat = 1) {
+    // Prefer a project-defined RGB initializer over this legacy scene helper.
+    @_disfavoredOverload convenience init(rgb: UInt32, alpha: CGFloat = 1) {
         self.init(red: CGFloat(rgb >> 16 & 255)/255, green: CGFloat(rgb >> 8 & 255)/255,
                   blue: CGFloat(rgb & 255)/255, alpha: alpha)
     }
@@ -193,7 +194,7 @@ open class UIView: UIResponder, STAssociated {
     open class var layerClass:AnyClass { CALayer.self }
     public internal(set) var layer = CALayer()
     #if ST_OBJC
-    var nativeView:STObject?
+    var stNativePeerView:STObject?
     #endif
     #else
     var transform = CGAffineTransform.identity
@@ -253,6 +254,19 @@ open class UIView: UIResponder, STAssociated {
         }
     }
     open func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer) -> Bool { true }
+    #if ST_GRAPHICS
+    open func willMove(toWindow newWindow:UIWindow?) {}
+    open func didAddSubview(_ subview:UIView) {}
+    open func willRemoveSubview(_ subview:UIView) {}
+    private func stBeforeWindow(_ destination:UIWindow?) {
+        willMove(toWindow:destination)
+        for subview in subviews { subview.stBeforeWindow(destination) }
+    }
+    private func stAfterWindow() {
+        didMoveToWindow()
+        for subview in subviews { subview.stAfterWindow() }
+    }
+    #endif
     open func didMoveToWindow() {}
     open func didMoveToSuperview() {}
     open func willMove(toSuperview newSuperview:UIView?) {}
@@ -362,7 +376,10 @@ open class UIView: UIResponder, STAssociated {
     public required init?(coder: NSCoder) { fatalError("Storyboard loading is not supported") }
     open func removeFromSuperview() {
         #if ST_GRAPHICS
+        let detached=window != nil && superview != nil
         if superview != nil {
+            superview?.willRemoveSubview(self)
+            if detached { stBeforeWindow(nil) }
             willMove(toSuperview:nil)
             stOwner?.stHierarchy(false)
             layer.removeFromSuperlayer()
@@ -370,24 +387,34 @@ open class UIView: UIResponder, STAssociated {
         #endif
         superview?.subviews.removeAll { $0 === self }
         superview = nil
+        #if ST_GRAPHICS
+        if detached { stAfterWindow() }
+        #endif
         didMoveToSuperview()
     }
     func insertSubview(_ child: UIView, at index: Int) {
-        child.removeFromSuperview()
+        if child.superview != nil { child.removeFromSuperview() }
+        #if ST_GRAPHICS
+        let attached=window != nil
+        if attached { child.stBeforeWindow(window) }
+        #endif
         child.willMove(toSuperview:self)
         child.superview = self
         #if ST_GRAPHICS
         if index < subviews.count { layer.insertSublayer(child.layer,below:subviews[index].layer) }
         else { layer.addSublayer(child.layer) }
         #endif
-        subviews.insert(child, at: index)
+        subviews.insert(child, at:min(index,subviews.count))
+        #if ST_GRAPHICS
+        if attached { child.stAfterWindow() }
+        didAddSubview(child)
+        #endif
         child.didMoveToSuperview()
         #if ST_GRAPHICS
         child.stOwner?.stHierarchy(true)
         #endif
     }
     func addSubview(_ child: UIView) {
-        child.removeFromSuperview()
         insertSubview(child, at: subviews.count)
     }
     open func layoutSubviews() {}
@@ -419,6 +446,7 @@ open class UIView: UIResponder, STAssociated {
     public var traitCollection:UITraitCollection { UITraitCollection.current }
     public var safeAreaInsets:UIEdgeInsets = .zero
     public var overrideUserInterfaceStyle:UIUserInterfaceStyle = .unspecified
+    public var cornerConfiguration:UICornerConfiguration? { didSet { setNeedsDisplay() } }
     public var layoutMargins:UIEdgeInsets = .zero
     public var mask:UIView? { didSet { layer.mask=mask?.layer } }
     public func bringSubviewToFront(_ view:UIView) {
@@ -485,9 +513,8 @@ open class UIView: UIResponder, STAssociated {
         #if ST_GRAPHICS
         if let png = stRasterized(layer) { node["raster"] = png.base64EncodedString() }
         node["fill"] = layer.backgroundColor?.rgba
-        if let effect = (self as? UIVisualEffectView)?.effect as? UIBlurEffect {
-            node["material"] = effect.backdrop(dark:traitCollection.userInterfaceStyle == .dark)
-        }
+        if let config=cornerConfiguration { node["corners"]=config.values.map { $0.value(in:bounds) } }
+        if let visual=self as? UIVisualEffectView { visual.stVisualEffect(&node) }
         if let snapshot = self as? STSnapshot { node["children"] = [snapshot.source] }
         if layer.anchorPoint != CGPoint(x:0.5,y:0.5) { node["anchor"]=[layer.anchorPoint.x,layer.anchorPoint.y] }
         let t=layer.transform
@@ -513,13 +540,25 @@ open class UIView: UIResponder, STAssociated {
         if let label=self as? UILabel,label.attributedText != nil { node.removeValue(forKey:"text") }
         #endif
         if let field = self as? UITextField {
-            node["text"] = field.text ?? field.placeholder ?? ""
+            let empty = field.text?.isEmpty ?? true
+            let placeholder = empty && field.placeholder != nil
+            let rect = placeholder ? field.placeholderRect(forBounds: field.bounds)
+                : field.isFirstResponder ? field.editingRect(forBounds: field.bounds)
+                : field.textRect(forBounds: field.bounds)
+            node["textRect"] = [rect.minX - field.bounds.minX, rect.minY - field.bounds.minY, rect.width, rect.height]
+            node["text"] = placeholder ? field.placeholder ?? "" : field.text ?? ""
+            if field.isFirstResponder {
+                node["selection"] = [field.selection.location, field.selection.length]
+                #if ST_GRAPHICS
+                node["cursorColor"] = field.tintColor?.rgba
+                #endif
+            }
             node["color"] = field.textColor.rgba
             node["fontSize"] = field.font.pointSize
             node["weight"] = field.font.weight.rawValue
             node["alignment"] = field.textAlignment.rawValue
         }
-        if let image = self as? UIImageView, let name = image.image?.name, !name.isEmpty {
+        if let image = self as? UIImageView, let name = image.stDisplayImage?.name, !name.isEmpty {
             node["tint"] = image.tintColor?.rgba
             node["asset"] = name
             node["mode"] = image.contentMode.rawValue
@@ -611,7 +650,25 @@ class UIImageView: UIView {
     #if !ST_GRAPHICS
     var tintColor: UIColor?
     #endif
+    #if ST_GRAPHICS
+    var highlightedImage:UIImage?
+    var isHighlighted=false
+    var stDisplayImage:UIImage? { isHighlighted ? highlightedImage ?? image : image }
+    init(image:UIImage?) {
+        self.image=image
+        super.init(frame:CGRect(origin:.zero,size:image?.size ?? .zero))
+        isUserInteractionEnabled=false
+    }
+    init(image:UIImage?,highlightedImage:UIImage?) {
+        self.image=image
+        self.highlightedImage=highlightedImage
+        super.init(frame:CGRect(origin:.zero,size:image?.size ?? highlightedImage?.size ?? .zero))
+        isUserInteractionEnabled=false
+    }
+    #else
+    var stDisplayImage:UIImage? { image }
     convenience init(image: UIImage?) { self.init(frame: .zero); self.image = image }
+    #endif
 }
 
 #if !ST_GRAPHICS
@@ -650,6 +707,8 @@ public class UITouch: NSObject {
     public internal(set) weak var view:UIView?
     public internal(set) var timestamp:TimeInterval = CACurrentMediaTime()
     public internal(set) var tapCount=1
+    public enum TouchType:Int { case direct,indirect,pencil,indirectPointer }
+    public internal(set) var type:TouchType = .direct
     public enum Phase { case began, moved, stationary, ended, cancelled }
     public internal(set) var phase:Phase = .began
     public func previousLocation(in view:UIView?) -> CGPoint {
@@ -666,6 +725,8 @@ open class UIGestureRecognizer {
     public fileprivate(set) weak var view: UIView?
     public var isEnabled = true
     public var cancelsTouchesInView = true
+    public var requiresExclusiveTouchType = true
+    public var allowedTouchTypes:[NSNumber] = []
     #if ST_SEPARATE_MODULES
     var targets=[STTarget]()
     public init(target:Any?,action:Selector?) {
@@ -815,8 +876,18 @@ protocol UITextFieldDelegate: AnyObject {
 extension UITextFieldDelegate {
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool { true }
 }
+public enum UITextAutocorrectionType: Int { case `default`, no, yes }
+public enum UITextAutocapitalizationType: Int { case none, words, sentences, allCharacters }
 open class UITextField: UIControl {
+    public var autocorrectionType: UITextAutocorrectionType = .default
+    public var autocapitalizationType: UITextAutocapitalizationType = .sentences
     open override var canBecomeFirstResponder:Bool { isEnabled }
+    open override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        super.endTracking(touch, with: event)
+        if let touch, !isFirstResponder, point(inside: touch.location(in: self), with: event) {
+            becomeFirstResponder()
+        }
+    }
     open func textRect(forBounds bounds:CGRect)->CGRect { bounds }
     open func editingRect(forBounds bounds:CGRect)->CGRect { textRect(forBounds:bounds) }
     open func placeholderRect(forBounds bounds:CGRect)->CGRect { textRect(forBounds:bounds) }
@@ -827,23 +898,39 @@ open class UITextField: UIControl {
     public override func reloadInputViews() { super.reloadInputViews(); setNeedsLayout() }
     #endif
     weak var delegate: UITextFieldDelegate?
-    var text: String? = ""
+    fileprivate var selection = NSRange(location: 0, length: 0)
+    var text: String? = "" {
+        didSet { selection = NSRange(location: text?.utf16.count ?? 0, length: 0) }
+    }
+    open func selectAll(_ sender: Any?) {
+        selection = NSRange(location: 0, length: text?.utf16.count ?? 0)
+    }
     var placeholder: String?
     var font = UIFont.systemFont(ofSize:17)
     var textColor = UIColor.black
     var textAlignment = NSTextAlignment.left
     public func insertText(_ value: String) {
-        replaceText(NSRange(location: (text ?? "").utf16.count, length:0), value)
+        replaceText(selection, value)
     }
     public func deleteBackward() {
-        guard let current = text, let last = current.last else { return }
-        let count = String(last).utf16.count
-        replaceText(NSRange(location:current.utf16.count-count,length:count),"")
+        if selection.length > 0 { replaceText(selection, ""); return }
+        guard let current = text, let cursor = Range(selection, in: current)?.lowerBound,
+              cursor > current.startIndex else { return }
+        replaceText(NSRange(current.index(before: cursor)..<cursor, in: current), "")
     }
     private func replaceText(_ range: NSRange, _ value: String) {
-        guard isEnabled, delegate?.textField(self,shouldChangeCharactersIn:range,replacementString:value) ?? true else { return }
-        text = ((text ?? "") as NSString).replacingCharacters(in:range,with:value)
-        sendActions(for:.editingChanged)
+        let current = text ?? ""
+        guard isEnabled, let span = Range(range, in: current),
+              delegate?.textField(self, shouldChangeCharactersIn: range, replacementString: value) ?? true,
+              (text ?? "") == current else { return }
+        let updated = current.replacingCharacters(in: span, with: value)
+        text = updated
+        let caret = NSRange(location: range.location + value.utf16.count, length: 0)
+        if Range(caret, in: updated) != nil { selection = caret }
+        sendActions(for: .editingChanged)
+        #if ST_GRAPHICS
+        NotificationCenter.default.post(name: UITextField.textDidChangeNotification, object: self)
+        #endif
     }
 }
 #if !ST_GRAPHICS

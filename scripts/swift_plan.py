@@ -29,6 +29,7 @@ FRAMEWORKS = frozenset(
         "UIKit",
         "AsyncDisplayKit",
         "CoreText",
+        "CoreImage",
         "CoreGraphics",
         "QuartzCore",
         "ObjectiveC",
@@ -145,6 +146,7 @@ class Target:
     dependencies: list = field(default_factory=list)
     includes: list = field(default_factory=list)
     issues: list = field(default_factory=list)
+    manual_memory: bool = False
 
 
 @lru_cache(maxsize=2048)
@@ -185,6 +187,37 @@ class BuildReader:
             return []
         if isinstance(x, ast.Constant) and isinstance(x.value, str):
             return [x.value]
+        # Fixed generated source lists. Resolve filenames only, never
+        # execute the manifest, a generator, or arbitrary format strings.
+        if isinstance(x, ast.ListComp) and len(x.generators) == 1:
+            loop = x.generators[0]
+            expr, seq = x.elt, loop.iter
+            if (
+                not loop.ifs
+                and not loop.is_async
+                and isinstance(loop.target, ast.Name)
+                and isinstance(seq, ast.Call)
+                and isinstance(seq.func, ast.Name)
+                and seq.func.id == "range"
+                and len(seq.args) == 1
+                and not seq.keywords
+                and isinstance(expr, ast.BinOp)
+                and isinstance(expr.op, ast.Mod)
+                and isinstance(expr.right, ast.Name)
+                and expr.right.id == loop.target.id
+                and isinstance(expr.left, ast.Constant)
+                and isinstance(expr.left.value, str)
+                and re.fullmatch(r"[^%]{0,256}%d[^%]{0,256}", expr.left.value)
+            ):
+                limit = seq.args[0]
+                if isinstance(limit, ast.Name):
+                    limit = self.variables.get(limit.id)
+                if (
+                    isinstance(limit, ast.Constant)
+                    and type(limit.value) is int
+                    and 0 <= limit.value <= 4096
+                ):
+                    return [expr.left.value % i for i in range(limit.value)]
         if isinstance(x, (ast.Tuple, ast.List)):
             return [item for arg in x.elts for item in self.value(arg, visited)]
         if isinstance(x, ast.BinOp) and isinstance(x.op, ast.Add):
@@ -245,6 +278,15 @@ class BuildReader:
             name = names[0]
             module = (self.value(kw.get("module_name")) or [name.replace("-", "_")])[0]
             target = Target(label(self.root, name), module, kind, self.manifest)
+            if kind == "objc_library" and isinstance(
+                kw.get("copts"), (ast.List, ast.Tuple)
+            ):
+                for option in kw["copts"].elts:
+                    if isinstance(option, ast.Constant) and option.value in (
+                        "-fno-objc-arc",
+                        "-fobjc-arc",
+                    ):
+                        target.manual_memory = option.value == "-fno-objc-arc"
             for attr in ("srcs", "hdrs", "textual_hdrs"):
                 for path in self.value(kw.get(attr)):
                     full = join(self.root, path)
@@ -560,6 +602,7 @@ def objc_sources(node):
                 break
     return {
         "files": files,
+        **({"arc": False} if node.manual_memory else {}),
         "include": includes,
         "imports": imports,
         "imageInitializers": True,
@@ -606,7 +649,11 @@ def plan(
     focus=(),
     complete=(),
     inputs=(),
+    resources=(),
+    host_file=None,
 ):
+    import swift_bundle
+
     tree = Tree(repo)
     graph = Graph(tree, build)
     roots, ordered, frameworks, issues = graph.closure(entries)
@@ -638,11 +685,6 @@ def plan(
             if paths:
                 issues.append(
                     node.label + ": mixed-language target needs a module boundary"
-                )
-            if any(f.endswith((".mm", ".hpp", ".cpp", ".cc")) for f in cfiles):
-                issues.append(
-                    node.label
-                    + ": Objective-C++ or C++ sources require a compatible toolchain"
                 )
         if not paths and not cfiles:
             issues.append(node.label + ": no sources resolved")
@@ -689,9 +731,9 @@ def plan(
         selected_paths = {path for files in libraries.values() for path in files}
         inspect_files = [p for p in inspect_files if p in selected_paths]
     scanned, imports = inspect_swift(tree, inspect_files, slices)
-    resources = set(images)
+    art_names = set(images)
     for path, item in scanned.items():
-        resources.update(item["resources"])
+        art_names.update(item["resources"])
         issues.extend(f"{path}: {issue}" for issue in item["issues"])
     unresolved_imports = sorted(
         set(imports) - FRAMEWORKS - set(libraries) - set(native)
@@ -699,9 +741,15 @@ def plan(
     issues.extend("Unresolved Swift import " + name for name in unresolved_imports)
     assets = {}
     ratios = {}
-    if resources:
+    inferred = set()
+    if slices and inspect != "none":
+        import swift_imports
+
+        inferred = swift_imports.image_candidates(tree, slices)
+    if art_names or inferred:
         catalog = Catalog(tree)
-        for name in sorted(resources):
+        art_names.update(inferred.intersection(catalog.images))
+        for name in sorted(art_names):
             try:
                 resolved = catalog.resolve(
                     name, scale, style, "ipad" if min(viewport) >= 768 else "iphone"
@@ -715,7 +763,16 @@ def plan(
                 issues.append(f"No compatible source image for {name}")
             elif name not in catalog.colors:
                 issues.append(f"Unresolved literal resource {name}")
+    if host_file:
+        owners = [name for name, paths in libraries.items() if host_file in paths]
+        if len(owners) != 1 or owners[0] not in {
+            graph.targets[key].module for key in roots
+        }:
+            raise ValueError(
+                "--host-file must select a Swift source in one of the selected entry targets"
+            )
     return {
+        **({"hostFile": host_file} if host_file else {}),
         "app": graph.targets[roots[0]].module,
         "repository": repo.repository,
         "revision": repo.revision,
@@ -728,6 +785,7 @@ def plan(
         "objectiveC": native,
         **({"slices": slices, "selection": selection} if selection else {}),
         "assets": assets,
+        "resources": swift_bundle.parse(resources, tree),
         "assetScales": ratios,
         "appearance": style,
         "resolution": {
@@ -781,6 +839,16 @@ def main():
         type=Path,
         help="Private directory for parsed declarations and compiled libraries",
     )
+    parser.add_argument(
+        "--host-file",
+        help="Compile the driver in the lexical scope of a private entry declaration",
+    )
+    parser.add_argument(
+        "--resource",
+        action="append",
+        default=[],
+        help="Copy [bundle-name=]repository/path from Git into both Foundation bundles",
+    )
     parser.add_argument("--asset", action="append", default=[])
     parser.add_argument("--appearance", choices=("light", "dark"), default="light")
     parser.add_argument("--viewport", type=int, nargs=2, default=(393, 852))
@@ -806,6 +874,8 @@ def main():
             args.focus,
             args.complete,
             args.input,
+            args.resource,
+            args.host_file,
         )
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with args.out.open("x") as f:

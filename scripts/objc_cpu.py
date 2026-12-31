@@ -127,7 +127,7 @@ extension UIImage {{
     return result
 
 
-def build(repo, modules, folder, hashes, env):
+def build(repo, modules, folder, hashes, env, consumers=None):
     prefix = Path(
         os.environ.get(
             "SHOWTIME_OBJC_PREFIX", Path.home() / ".local/opt/showtime-objc-v1"
@@ -178,6 +178,8 @@ def build(repo, modules, folder, hashes, env):
     if gcc.is_dir():
         cmd.append("--gcc-toolchain=" + str(gcc))
     c_files = [str(ROOT / "Bridge.m")]
+    separate = []
+    needs_cpp = False
     public = [(ROOT / "Bridge.h").read_text()]
     impl = ["#import <UIKit/UIKit.h>", "#include <string.h>", "#import <Bridge.h>"]
     swift_modules = {}
@@ -198,14 +200,21 @@ def build(repo, modules, folder, hashes, env):
         extensions = []
         for path in spec["files"]:
             target = src / project_path(path)
-            if target.suffix not in (".m", ".h", ".c"):
-                raise ValueError("Select Objective-C source and headers only")
+            if target.suffix not in (".m", ".h", ".c", ".mm", ".cc", ".cpp", ".hpp"):
+                raise ValueError("Select C, C++, Objective-C or Objective-C++ files")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(repo.read(path))
             hashes[path] = repo.blobs[path][0]
             if target.suffix == ".h" and spec.get("autoExport"):
                 auto_headers[target.resolve()] = name
-            if target.suffix != ".h":
+            cpp = target.suffix in (".mm", ".cc", ".cpp")
+            manual = target.suffix in (".m", ".mm") and spec.get("arc", True) is False
+            if cpp or manual:
+                separate.append((target, cpp, manual))
+                needs_cpp |= cpp
+            elif target.suffix == ".hpp":
+                continue
+            elif target.suffix != ".h":
                 c_files.append(str(target))
             elif spec.get("imageInitializers", False):
                 for declaration, code, swift_code in image_initializers(
@@ -226,6 +235,8 @@ def build(repo, modules, folder, hashes, env):
     if auto_headers:
         import clang_sources
         import objc_exports
+        import objc_imports
+        import objc_structs
         import objc_members
 
         entry = folder / "header_imports.m"
@@ -236,7 +247,19 @@ def build(repo, modules, folder, hashes, env):
             grouped[auto_headers[Path(record["header"])]].append(record)
         impl.append(objc_members.PRELUDE)
         reports = {}
+        references = (
+            None
+            if consumers is None
+            else {
+                word
+                for body in consumers
+                for word in re.findall(r"\b[A-Za-z_]\w*\b", body)
+            }
+        )
         for name, declarations in grouped.items():
+            declarations, imports, deferred = objc_imports.extract(
+                declarations, references
+            )
             h, m, s, reports[name] = objc_exports.generate(
                 name, declarations, modules[name].get("functions", {})
             )
@@ -245,6 +268,18 @@ def build(repo, modules, folder, hashes, env):
             swift_modules[name][0] += "\n" + s
             h, m, s, reported, unsupported = objc_members.generate(name, declarations)
             reports[name].update(members=reported, unboundMembers=unsupported)
+            public.append(h)
+            impl.append(m)
+            swift_modules[name][0] += "\n" + s
+            h, m, s, imported, unbound = objc_imports.generate(
+                name, declarations, imports
+            )
+            reports[name].update(
+                imports=imported, unboundImports=unbound, deferredImports=deferred
+            )
+            structs, layouts, unbound_structs = objc_structs.generate(declarations)
+            reports[name].update(records=layouts, unboundRecords=unbound_structs)
+            s += "\n" + structs
             public.append(h)
             impl.append(m)
             swift_modules[name][0] += "\n" + s
@@ -266,6 +301,34 @@ def build(repo, modules, folder, hashes, env):
         )
         + "\n#endif\n"
     )
+    # Compile one translation unit at a time. Never feed C++ source to
+    # the Objective-C export scanner or apply -std=c++17 to ordinary C.
+    for index, (unit, cpp, manual) in enumerate(separate):
+        obj = folder / f"native-{index}.o"
+        flags = [arg for arg in cmd if arg != "-shared"]
+        if unit.suffix in (".cpp", ".cc"):
+            flags = [
+                arg
+                for arg in flags
+                if not arg.startswith(("-fobjc", "-fconstant-string-class"))
+            ]
+        if cpp:
+            flags.append("-std=c++17")
+        if manual:
+            flags.append("-fno-objc-arc")
+        result = subprocess.run(
+            [*flags, "-c", str(unit), "-o", str(obj)],
+            cwd=folder,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=240,
+        )
+        if result.returncode:
+            raise ValueError(f"{unit.name}: {result.stderr[:4400]}")
+        c_files.append(str(obj))
+    if needs_cpp:
+        c_files.append("-lstdc++")
     cmd.extend(
         [
             *c_files,

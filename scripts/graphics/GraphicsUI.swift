@@ -285,7 +285,7 @@ extension UIView {
         layer.draw(in:ctx)
         draw(bounds)
         stOwner?.stDraw(bounds)
-        if let image = (self as? UIImageView)?.image, image.name.isEmpty { image.draw(in:bounds) }
+        if let image = (self as? UIImageView)?.stDisplayImage, image.name.isEmpty { image.draw(in:bounds) }
         return ctx.hasDrawing ? ctx.makeImage() : nil
     }
 }

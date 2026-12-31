@@ -9,6 +9,15 @@ typedef struct STCallback {
     void (*drop)(void *);
 } STCallback;
 int st_known_class(const char *name);
+void *st_class_object(const char *name);
+int st_method_exists(void *target,const char *name);
+typedef struct STInvocationArgument {
+    const void *value;
+    unsigned long count;
+    int kind;
+} STInvocationArgument;
+int st_method_invoke(void *target,const char *selector,const STInvocationArgument *args,
+                     unsigned long count,void *output,unsigned long capacity,int object);
 int st_object_factory(const char *name, const char *method);
 void *st_call_object_factory(const char *name, const char *method, void *peer, const char *text);
 void *st_create(const char *className);

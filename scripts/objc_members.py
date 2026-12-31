@@ -124,6 +124,51 @@ def callback_argument(cb, key):
     return kind, decl, native, swiftCall
 
 
+def view_types(module,records):
+    """Bind project UIView subclasses to their actual native initializers."""
+    result={}
+    entries=[]
+    for r in records:
+        if r["kind"]!=11 or r.get("superclass")!="UIView":continue
+        name=identifier(r["name"])
+        if name in result:continue
+        result[name]="UIView"
+        token=f"st_{module}_{name}_view"
+        h=f"void *{token}(double x,double y,double w,double h)"
+        m=h+" { @autoreleasepool { return (__bridge_retained void *)[["+name+" alloc] initWithFrame:CGRectMake(x,y,w,h)]; } }"
+        code=f"""open class {name}:UIView {{
+    public override init(frame:CGRect) {{
+        super.init(frame:frame)
+        let native={token}(frame.origin.x,frame.origin.y,frame.size.width,frame.size.height)
+        stBindNative(STObject(retained:native))
+    }}
+    public required init?(coder:NSCoder) {{ return nil }}
+}}"""
+        entries.append((h+";",m,code,""))
+    return result,entries
+
+
+def static_property(module,record):
+    cls=identifier(record["receiver"])
+    prop=identifier(record["name"])
+    token=f"st_{module}_{cls}_static_{prop}"
+    getter=identifier(record["getter"] or prop)
+    setter=identifier((record["setter"] or "set"+prop[:1].upper()+prop[1:]+":").rstrip(":"))
+    typ,_=split_type(record["type"])
+    if typ not in SCALAR:return None
+    c,swift=SCALAR[typ]
+    h=f"{c} {token}(void)"
+    m=h+" { @autoreleasepool { return ["+cls+" "+getter+"]; } }"
+    h+=";"
+    body=f"get {{ {token}() }}"
+    if not record["readonly"]:
+        decl=f"void {token}_set({c} v)"
+        h+="\n"+decl+";"
+        m+="\n"+decl+" { @autoreleasepool { ["+cls+" "+setter+":v]; } }"
+        body+=f" set {{ {token}_set(newValue) }}"
+    return h,m,f"public extension {cls} {{ static var {prop}:{swift} {{ {body} }} }}",""
+
+
 def property_code(module, r, enums):
     cls = identifier(r["receiver"])
     prop = identifier(r["name"])
@@ -230,7 +275,7 @@ def string_arg(key, flag):
     return st, setup, native, call
 
 
-def method_code(module, r, callbacks, classes):
+def method_code(module, r, callbacks, classes, views=()):
     cls = identifier(r["receiver"])
     selector = r["name"]
     parts = [identifier(x) for x in selector.rstrip(":").split(":")]
@@ -241,7 +286,7 @@ def method_code(module, r, callbacks, classes):
         and r["result"] in ("_Bool", "BOOL")
     ):
         return class_method(module, parts[0])
-    if cls not in RECEIVERS or r["result"] not in SCALAR:
+    if (cls not in RECEIVERS and cls not in views) or r["result"] not in SCALAR:
         return None
     if len(r["args"]) > len(parts) or parts[0].startswith("init"):
         return None
@@ -266,7 +311,7 @@ def method_code(module, r, callbacks, classes):
             kind, st = SCALAR[base]
             rhs = key
             call = key
-        elif base.endswith(" *") and base[:-2] in RECEIVERS:
+        elif base.endswith(" *") and (base[:-2] in RECEIVERS or base[:-2] in views):
             kind = "void *"
             st = base[:-2] + ("?" if optional else "")
             rhs = f"(__bridge {base}){key}"
@@ -358,7 +403,9 @@ def generate(module, records):
     import objc_types
 
     classes, initializers, init_names = objc_types.generate(module, records)
-    entries = [(*code, "") for code in initializers]
+    views,native_entries=view_types(module,records)
+    records=[dict(r,receiver=r["parent"]) if r["kind"] in (14,16,17) and r.get("parent") in views else r for r in records]
+    entries = [*native_entries,*[(*code, "") for code in initializers]]
     used = set()
     blocked = defaultdict(set)
     reported = list(init_names)
@@ -370,9 +417,10 @@ def generate(module, records):
         blocked[receiver].update([r["getter"], r["setter"]])
         code = (
             property_code(module, r, enums)
-            if receiver in RECEIVERS and not r["class"]
+            if (receiver in RECEIVERS or receiver in views) and not r["class"]
             else None
         )
+        if r.get("class") and (receiver in RECEIVERS or receiver in views):code=static_property(module,r)
         label = receiver + "." + r["name"]
         if not code:
             unsupported.append(label)
@@ -385,7 +433,7 @@ def generate(module, records):
         receiver = r.get("receiver")
         if not receiver or r["kind"] not in (16, 17) or r["name"] in blocked[receiver]:
             continue
-        code = method_code(module, r, callbacks, classes)
+        code = method_code(module, r, callbacks, classes,views)
         label = receiver + "." + r["name"]
         if code:
             reported.append(label)

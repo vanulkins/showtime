@@ -5,6 +5,10 @@ description: Create, revise or review Showtime app demos, looping GIFs, iPhone U
 
 # showtime
 
+## Start with the unmodified screen
+
+Before creating a scene, run the source checkout. On Linux with Swift, try the [direct mount](docs/app-ui.md#direct-mount) first. Give it the project's entry type and gestures. It creates a window, calls the project constructor and dispatches input. The project owns the view hierarchy. When initialization needs dependencies, use the app's factory or test fixture in a minimal host. Keep geometry, subview creation, typography and rendering in the original implementation. A custom form assembled around a working control still counts as a mockup. A missing dependency is an engineering task. Continue with the compiler diagnostic and make a reproducible partial result available if necessary.
+
 ## Existing product? Build from this project
 
 **Default for a repository, even when the prompt says only “concept”**. The concept is the requested change. Existing screens come from executing the shipping UI. Start with a working render of the real route. Build the change inside that target. Use [the capture commands](docs/app-ui.md#film-a-feature) from the checkout root to generate the production timeline. Establish renderer support before authoring any animation. Do not start a parallel UI renderer or use an earlier demo as a template.

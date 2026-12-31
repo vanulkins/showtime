@@ -70,6 +70,10 @@ class Reader:
         method("getTypedefDeclUnderlyingType", _Type, _Cursor)
         method("getEnumConstantDeclValue", c.c_longlong, _Cursor)
         method("getEnumDeclIntegerType", _Type, _Cursor)
+        method("Type_getSizeOf",c.c_longlong,_Type)
+        method("Type_getAlignOf",c.c_longlong,_Type)
+        method("Cursor_getOffsetOfField",c.c_longlong,_Cursor)
+        method("Cursor_isBitField",c.c_uint,_Cursor)
         method("Cursor_getObjCPropertyGetterName", _String, _Cursor)
         method("Cursor_getObjCPropertySetterName", _String, _Cursor)
         method("getTypeSpelling", _String, _Type)
@@ -126,7 +130,7 @@ class Reader:
             if cursor.kind == 42 and parent.kind == 12:
                 category["receiver"] = self.decode(self.getCursorSpelling(cursor))
                 return 1
-            if cursor.kind not in (5, 7, 8, 11, 12, 13, 14, 16, 17, 20):
+            if cursor.kind not in (2, 5, 6, 7, 8, 11, 12, 13, 14, 16, 17, 20):
                 return 1
             where = self.file(cursor)
             if not where:
@@ -142,6 +146,10 @@ class Reader:
                 "header": str(accepted[where]),
                 "kind": cursor.kind,
             }
+            if cursor.kind == 8:
+                offset=c.c_uint()
+                self.getExpansionLocation(self.getCursorLocation(cursor),None,None,None,c.byref(offset))
+                out["offset"]=offset.value
             if cursor.kind in (8, 16, 17):
                 n = self.Cursor_getNumArguments(cursor)
                 if self.Cursor_isVariadic(cursor) or n < 0:
@@ -157,6 +165,11 @@ class Reader:
                 out["underlying"] = self.type_name(
                     self.getTypedefDeclUnderlyingType(cursor)
                 )
+            if cursor.kind in (2,6):
+                fieldType=self.getCursorType(cursor)
+                out.update(size=self.Type_getSizeOf(fieldType),alignment=self.Type_getAlignOf(fieldType))
+                if cursor.kind==6:
+                    out.update(type=self.type_name(fieldType),bitOffset=self.Cursor_getOffsetOfField(cursor),bitField=bool(self.Cursor_isBitField(cursor)))
             if cursor.kind == 5:
                 out["integer"] = self.type_name(self.getEnumDeclIntegerType(cursor))
             if cursor.kind == 7:
@@ -167,7 +180,7 @@ class Reader:
                 category.clear()
             if parent.kind == 12:
                 out.update(category)
-            if cursor.kind in (7, 14, 16, 17):
+            if cursor.kind in (6, 7, 14, 16, 17):
                 out["parent"] = self.decode(self.getCursorSpelling(parent))
             if cursor.kind == 14:
                 out["type"] = self.type_name(self.getCursorType(cursor))
@@ -181,7 +194,7 @@ class Reader:
                     self.Cursor_getObjCPropertySetterName(cursor)
                 )
             records.append(out)
-            return 2 if cursor.kind in (5, 11, 12, 13) else 1
+            return 2 if cursor.kind in (2, 5, 11, 12, 13) else 1
 
         @_VISITOR
         def visitor(cursor, parent, client):

@@ -16,6 +16,7 @@ struct Declaration:Encodable {
     let references:[String]
     let lookups:[String]
     let fields:[String]
+    let initializers:[[String]]
     let conformance:Bool
     let privateToFile:Bool
 }
@@ -48,15 +49,65 @@ private final class References:SyntaxVisitor {
     var names=Set<String>()
     var members=Set<String>()
     var locals=Set<String>()
+    var outerNames=Set<String>()
+    override func visit(_ node:FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+        let called=node.calledExpression
+        var typeName:String?
+        if let decl=called.as(DeclReferenceExprSyntax.self),decl.baseName.text.first?.isUppercase == true {
+            typeName=decl.baseName.text
+        } else if let member=called.as(MemberAccessExprSyntax.self) {
+            if member.declName.baseName.text=="init" {
+                typeName=member.base?.as(DeclReferenceExprSyntax.self)?.baseName.text ?? "*"
+            } else if member.declName.baseName.text.first?.isUppercase == true {
+                typeName=member.declName.baseName.text
+            }
+        } else if let generic=called.as(GenericSpecializationExprSyntax.self) {
+            typeName=generic.expression.as(DeclReferenceExprSyntax.self)?.baseName.text
+        }
+        if let typeName {
+            var labels=node.arguments.map { $0.label?.text ?? "_" }
+            if node.trailingClosure != nil { labels.append("*") }
+            members.insert("@init:"+typeName+":"+labels.joined(separator:","))
+        }
+        return .visitChildren
+    }
+    override func visit(_ node:OptionalBindingConditionSyntax) -> SyntaxVisitorContinueKind {
+        // The shorthand "if let state" reads the enclosing binding, as
+        // does "guard let state = state". It cannot hide its own input.
+        if let key=node.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
+           node.initializer == nil || node.initializer?.value.as(DeclReferenceExprSyntax.self)?.baseName.text == key {
+            outerNames.insert(key)
+        }
+        return .visitChildren
+    }
+    override func visit(_ node:PatternBindingSyntax) -> SyntaxVisitorContinueKind {
+        if let key=node.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
+           let value=node.initializer?.value, value.as(DeclReferenceExprSyntax.self)?.baseName.text == key {
+            outerNames.insert(key)
+        }
+        return .visitChildren
+    }
     override func visit(_ node:DeclReferenceExprSyntax) -> SyntaxVisitorContinueKind {
         let name=node.baseName.text
         if let m=node.parent?.as(MemberAccessExprSyntax.self),m.declName.id==node.id {
             members.insert(name)
-        } else { names.insert(name) }
+        } else {
+            names.insert(name)
+            if name.first?.isUppercase == true {
+                if let scope=node.parent?.as(MemberAccessExprSyntax.self), scope.base?.id==node.id,
+                   scope.declName.baseName.text.first?.isUppercase == true {
+                    members.insert("@scope:"+name+":"+scope.declName.baseName.text)
+                } else { members.insert("@value:"+name) }
+            }
+        }
         return .visitChildren
     }
     override func visit(_ node:IdentifierTypeSyntax) -> SyntaxVisitorContinueKind {
-        names.insert(node.name.text)
+        let name=node.name.text
+        names.insert(name)
+        if let scope=node.parent?.as(MemberTypeSyntax.self),scope.baseType.id==node.id {
+            members.insert("@scope:"+name+":"+scope.name.text)
+        } else { members.insert("@value:"+name) }
         return .visitChildren
     }
     override func visit(_ node:MemberTypeSyntax) -> SyntaxVisitorContinueKind {
@@ -74,7 +125,45 @@ private final class References:SyntaxVisitor {
 }
 private final class SourceVisitor:SyntaxVisitor {
     var info=FileInfo()
+    var invocationTypes = [String:String]()
     let indexing:Bool
+    override func visit(_ node:AttributedTypeSyntax) -> SyntaxVisitorContinueKind {
+        guard let fn=node.baseType.as(FunctionTypeSyntax.self) else { return .visitChildren }
+        let params=fn.parameters.map { $0.type.trimmedDescription }
+        let result=fn.returnClause.type.trimmedDescription
+        guard params.count>=2, params[1]=="Selector", ["AnyObject","NSObject"].contains(params[0]) else { return .visitChildren }
+        for item in node.attributes where item.trimmedDescription.filter({!$0.isWhitespace})=="@convention(c)" {
+            let signature="("+params.joined(separator:", ")+") -> "+result
+            let values=params.indices.map { "p"+String($0) }
+            let actual=values.dropFirst(2).map { "STNativeArgument(\($0))" }.joined(separator:", ")
+            let type="("+signature+").self"
+            invocationTypes[signature]="""
+                if type == \(type) {
+                    let thunk:\(signature) = { \(values.joined(separator:", ")) in
+                        method.call(p0,p1,[\(actual)],as:(\(result)).self)
+                    }
+                    return thunk as! T
+                }
+            """
+            edit(item,"")
+        }
+        return .visitChildren
+    }
+    func appendThunks(at offset:Int) {
+        if invocationTypes.isEmpty { return }
+        let body=invocationTypes.keys.sorted().compactMap { invocationTypes[$0] }.joined(separator:"\n")
+        let code="""
+
+        #if ST_OBJC
+        private func unsafeBitCast<T>(_ method:STNativeMethod,to type:T.Type) -> T {
+        \(body)
+            preconditionFailure("Unsupported Objective-C method type")
+        }
+        #endif
+
+        """
+        info.changes.append(Change(start:offset,end:offset,text:code))
+    }
     init(indexing:Bool) {
         self.indexing=indexing
         super.init(viewMode:.sourceAccurate)
@@ -137,6 +226,13 @@ private final class SourceVisitor:SyntaxVisitor {
     }
     override func visit(_ node:SequenceExprSyntax) -> SyntaxVisitorContinueKind {
         let expressions=Array(node.elements)
+        if expressions.count==5,let call=expressions.first?.as(FunctionCallExprSyntax.self),
+           call.calledExpression.trimmedDescription=="NSClassFromString",
+           expressions[1].trimmedDescription=="as",expressions[2].trimmedDescription=="AnyObject",
+           expressions[3].trimmedDescription=="as?",expressions[4].trimmedDescription=="NSObject" {
+            edit(node,"stClassReference("+call.arguments.trimmedDescription+")")
+            return .skipChildren
+        }
         if expressions.count==3,
            let call=expressions.first?.as(FunctionCallExprSyntax.self),
            call.calledExpression.trimmedDescription=="NSClassFromString",
@@ -206,6 +302,7 @@ private final class SourceVisitor:SyntaxVisitor {
                 continue
             }
             var isConformance=false
+            var initializers=[[String]]()
             var names=[String]()
             if let x=value.as(ClassDeclSyntax.self) { names=[x.name.text] }
             else if let x=value.as(StructDeclSyntax.self) { names=[x.name.text] }
@@ -219,7 +316,12 @@ private final class SourceVisitor:SyntaxVisitor {
                 names=[x.extendedType.trimmedDescription]
                 isConformance=x.inheritanceClause != nil
                 for member in x.memberBlock.members {
-                    if member.decl.is(InitializerDeclSyntax.self) { names.append("init") }
+                    if let initializer=member.decl.as(InitializerDeclSyntax.self) {
+                        names.append("init")
+                        initializers.append(initializer.signature.parameterClause.parameters.map {
+                            $0.firstName.text+($0.defaultValue == nil ? "" : "?")
+                        })
+                    }
                     if member.decl.is(SubscriptDeclSyntax.self) { names.append("subscript") }
                     if let type=member.decl.as(StructDeclSyntax.self) { names.append(type.name.text) }
                     if let type=member.decl.as(ClassDeclSyntax.self) { names.append(type.name.text) }
@@ -237,8 +339,8 @@ private final class SourceVisitor:SyntaxVisitor {
             }
             info.declarations.append(Declaration(names:names,kind:"\(value.kind)",
                 start:statement.position.utf8Offset,end:statement.endPosition.utf8Offset,references:identifiers(statement),
-                lookups:refs.names.subtracting(refs.locals).sorted(),fields:refs.members.sorted(),
-                conformance:isConformance,privateToFile:access))
+                lookups:refs.names.subtracting(refs.locals).union(refs.outerNames).sorted(),fields:refs.members.sorted(),
+                initializers:initializers,conformance:isConformance,privateToFile:access))
         }
     }
 }
@@ -249,6 +351,12 @@ encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
 while let line=readLine() {
     let source=try JSONDecoder().decode(String.self,from:Data(line.utf8))
     let parsed=Parser.parse(source:source)
+    if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--namespace" {
+        let names=Set(CommandLine.arguments[3].split(separator:",").map(String.init))
+        let data=namespaceProjection(parsed,CommandLine.arguments[2],names)
+        print(String(decoding: try encoder.encode(data), as: UTF8.self))
+        continue
+    }
     if CommandLine.arguments.count == 5 && CommandLine.arguments[1] == "--input" {
         let data = inputProjection(parsed, CommandLine.arguments)
         print(String(decoding: try encoder.encode(data), as: UTF8.self))
@@ -257,6 +365,7 @@ while let line=readLine() {
     let visitor=SourceVisitor(indexing:isIndex)
     if isIndex { visitor.declarations(parsed.statements) }
     visitor.walk(parsed)
+    visitor.appendThunks(at:source.utf8.count)
     var info=visitor.info
     if parsed.hasError { info.issues.append("Swift parser reports a syntax error") }
     print(String(decoding:try encoder.encode(info),as:UTF8.self))

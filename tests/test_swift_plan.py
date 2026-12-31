@@ -11,6 +11,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import swift_cpu
 import swift_plan
+import swift_mount
 import swift_sources
 from repo_ui import Checkout
 
@@ -85,6 +86,27 @@ swift_library(name="Panel",srcs=glob(["*.swift"]),deps=run_manifest())
         self.assertIn(
             "Unresolved build expression", spec["resolution"]["unresolved"][0]
         )
+
+    def test_numbered_sources_and_memory_mode(self):
+        self.put(
+            "BUILD",
+            """
+N = 2
+FILES = ["Generated/Part%d.swift" % i for i in range(N)]
+swift_library(name="Cards",srcs=FILES,deps=[":Backend"])
+objc_library(name="Backend",srcs=["Adapter.mm"],copts=["-fno-objc-arc"])
+""",
+        )
+        self.put("Generated/Part0.swift", "import Backend")
+        self.put("Generated/Part1.swift", "")
+        self.put("Adapter.mm", "")
+        spec = swift_plan.plan(self.repo(), ["Cards"], inspect="none")
+        self.assertEqual(
+            spec["libraries"]["Cards"],
+            ["Generated/Part0.swift", "Generated/Part1.swift"],
+        )
+        self.assertFalse(spec["objectiveC"]["Backend"]["arc"])
+        self.assertEqual(spec["resolution"]["unresolved"], [])
 
     def test_package(self):
         self.put(
@@ -217,6 +239,9 @@ public final class Tile: UIView {
         let view=UIImageView(image:image)
         view.frame=CGRect(x:0,y:0,width:extent,height:extent)
         addSubview(view)
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        field.textColor = .black
+        addSubview(field)
     }
     public required init?(coder:NSCoder){return nil}
 }
@@ -236,9 +261,47 @@ public final class Tile: UIView {
         self.assertEqual(spec["assetScales"], {"Badges/Mark": 2})
         host = self.root / "host.swift"
         host.write_text(
-            'import Screen\nstSample("tile",Tile(frame:UIScreen.main.bounds))'
+            swift_mount.host(
+                spec,
+                "view:Tile",
+                [
+                    ["sample", "tile"],
+                    ["down", 10, 10],
+                    ["wait", 1],
+                    ["move", 12, 11],
+                    ["up"],
+                    ["type", "A"],
+                    ["type", "5"],
+                    ["sample", "after"],
+                ],
+            )
         )
         swift_cpu.render(repo, spec, self.root / "out", host, True)
         with Image.open(self.root / "out/ui-sources/tile.png") as im:
             self.assertEqual(im.getpixel((20, 20)), (0, 0, 255))
             self.assertEqual(im.getpixel((86, 90)), (255, 255, 255))
+
+        with Image.open(self.root / "out/ui-sources/after.png") as im:
+            self.assertIn((0, 0, 0), set(im.convert("RGB").getdata()))
+        layout = json.loads((self.root / "out/ui-sources/layout.json").read_text())
+        field = layout["frames"]["after"]["children"][0]["children"][-1]
+        self.assertEqual(field["text"], "A5")
+        self.assertEqual(field["selection"], [2, 0])
+
+    def test_mount_is_gesture_only(self):
+        spec = {"app": "Kit", "libraries": {"Kit": ["Screen.swift"]}, "graphics": True}
+        for step in (
+            ["draw", "rect"],
+            ["up"],
+            ["wait", True],
+            ["down", 1, 1],
+            ["move", 0, 1],
+        ):
+            with self.assertRaises(ValueError):
+                swift_mount.host(spec, "controller:Screen", [step, ["sample", "end"]])
+        with self.assertRaises(ValueError):
+            swift_mount.host(spec, "view:Foo();run()")
+        program = swift_mount.host(
+            spec, "node:Root", [["type", "injected()"], ["sample", "end"]]
+        )
+        self.assertNotIn("injected()", program)

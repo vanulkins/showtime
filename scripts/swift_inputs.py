@@ -51,6 +51,7 @@ def project(unit, request, fields):
     unit.scan()
     sources = {}
     outputs = {}
+    original = None
     for target in (name, factory):
         hits = []
         candidates = sorted(unit.candidates.get(target, ()))
@@ -80,7 +81,9 @@ def project(unit, request, fields):
             raise ValueError(f"{path}: {item['error']}")
         if props is not None and set(item["fields"]) != props:
             raise ValueError(f"{path}: unresolved constructor fields for {target}")
-        props = set(item["fields"])
+        if target == name:
+            original = set(item["fields"])
+        props = set(item.get("arguments", item["fields"]))
         unit.cuts[path].extend(item["removed"])
         outputs[target] = path
     for path, content in sources.items():
@@ -94,6 +97,57 @@ def project(unit, request, fields):
     return {
         "type": name,
         "factory": factory,
-        "properties": sorted(props),
+        "properties": sorted(original),
+        "arguments": sorted(props),
         "files": outputs,
     }
+
+
+def narrow_scopes(unit, requested, fields):
+    """Retain a nested type on its own when the parent is never a value."""
+    uses = defaultdict(set)
+    for field in fields:
+        if not field.startswith("@scope:"):
+            continue
+        _, name, member = field.split(":", 2)
+        if name in requested and "@value:" + name not in fields:
+            uses[name].add(member)
+    if not uses:
+        return []
+    unit.scan()
+    scopes = []
+    for name, members in sorted(uses.items()):
+        candidates = sorted(unit.candidates.get(name, ()))
+        if not candidates:
+            continue
+        hits = []
+        for path, body in unit.reader.tree.read(candidates, limit=16 * 1024 * 1024):
+            command = [
+                str(unit.reader.binary),
+                "--namespace",
+                name,
+                ",".join(sorted(members)),
+            ]
+            raw = swift_sources.run(
+                command,
+                unit.reader.binary.parent,
+                os.environ,
+                json.dumps(unit.mask(path, body), ensure_ascii=False) + "\n",
+            )
+            for item in json.loads(raw):
+                hits.append((path, body, item))
+        if len(hits) != 1:
+            continue
+        path, body, item = hits[0]
+        unit.cuts[path].extend(item["removed"])
+        projected = swift_sources.inspect(
+            unit.reader.binary, [unit.mask(path, body)], os.environ, index=True
+        )[0]
+        if projected["issues"]:
+            if item["removed"]:
+                del unit.cuts[path][-len(item["removed"]) :]
+            continue
+        projected["sha256"] = hashlib.sha256(body.encode()).hexdigest()
+        unit.projections[path] = projected
+        scopes.append({"name": name, "nested": item["fields"], "path": path})
+    return scopes

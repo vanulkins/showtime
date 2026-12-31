@@ -81,7 +81,7 @@ final class STTouchSequence {
         var ancestor:UIView?=hit
         while let current=ancestor {
             active+=current.gestures.filter { g in
-                g.isEnabled && (g.delegate?.gestureRecognizer(g,shouldReceive:touch) ?? true)
+                g.isEnabled && (g.allowedTouchTypes.isEmpty || g.allowedTouchTypes.contains(NSNumber(value:touch.type.rawValue))) && (g.delegate?.gestureRecognizer(g,shouldReceive:touch) ?? true)
             }
             ancestor=current.superview
         }

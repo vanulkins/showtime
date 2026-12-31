@@ -66,7 +66,7 @@ extension UIView {
             exportedViews=exportedViews.filter { $0.value.value != nil }
         }
         exportedViews[object.handle]=STWeakView(self)
-        nativeView=object
+        stNativePeerView=object
         layer.nativeLayer=STObject(retained:st_view_layer(object.handle))
     }
     public func stBindNative(_ object:STObject) {
@@ -85,7 +85,7 @@ extension UIView {
         return view
     }
     public var stNativeHandle:UnsafeMutableRawPointer {
-        if nativeView == nil {
+        if stNativePeerView == nil {
             let name:String
             switch self {
             case is UITextView: name="UITextView"
@@ -97,7 +97,7 @@ extension UIView {
             }
             registerNativeView(STObject(name))
         }
-        let peer=nativeView!
+        let peer=stNativePeerView!
         var values:[Double]=[Double(frame.origin.x),Double(frame.origin.y),Double(frame.width),Double(frame.height),
             Double(bounds.origin.x),Double(bounds.origin.y),Double(alpha),isHidden ? 1:0,clipsToBounds ? 1:0,isUserInteractionEnabled ? 1:0]
         st_view_geometry(peer.handle,&values,1)
@@ -105,7 +105,7 @@ extension UIView {
         return peer.handle
     }
     public func stReadNative() {
-        guard let peer=nativeView else { return }
+        guard let peer=stNativePeerView else { return }
         var values=[Double](repeating:0,count:10)
         st_view_geometry(peer.handle,&values,0)
         let rect=CGRect(x:values[0],y:values[1],width:values[2],height:values[3])
@@ -173,6 +173,85 @@ public func stObjectFactory(_ method:STObjectFactory)->(Any?,Selector,Any?)->NSO
         precondition(value==nil || object != nil || text != nil)
         let result=st_call_object_factory(method.name,selector.name,object?.stNativeHandle,text)
         return STObject(retained:result)
+    }
+}
+#endif
+
+#if ST_OBJC
+extension NSString {
+    public func appendingFormat(_ format:String,_ arguments:CVarArg...) -> String {
+        (self as String) + String(format:format,arguments:arguments)
+    }
+}
+
+public func stClassReference(_ name:String) -> NSObject? {
+    guard let pointer=st_class_object(name) else { return nil }
+    return STObject(retained:pointer)
+}
+
+private protocol STOptionalValue { var stNil:Bool { get } }
+extension Optional:STOptionalValue { fileprivate var stNil:Bool { self == nil } }
+
+public final class STNativeArgument {
+    private var memory:UnsafeMutableRawPointer?
+    private var owner:AnyObject?
+    fileprivate var bytes=STInvocationArgument()
+    public init<T>(_ value:T) {
+        if let text=value as? String {
+            let buffer=Array(text.utf8)
+            memory = .allocate(byteCount:max(1,buffer.count),alignment:1)
+            if !buffer.isEmpty {
+                buffer.withUnsafeBytes { memory!.copyMemory(from:$0.baseAddress!,byteCount:buffer.count) }
+            }
+            bytes=STInvocationArgument(value:UnsafeRawPointer(memory!),count:UInt(buffer.count),kind:2)
+        } else if let object=value as? STNativeProviding {
+            owner=object
+            bytes=STInvocationArgument(value:UnsafeRawPointer(object.stNativeHandle),count:0,kind:1)
+        } else if _isPOD(T.self) {
+            let count=MemoryLayout<T>.size
+            memory = .allocate(byteCount:max(1,count),alignment:MemoryLayout<T>.alignment)
+            memory!.storeBytes(of:value,as:T.self)
+            bytes=STInvocationArgument(value:UnsafeRawPointer(memory!),count:UInt(count),kind:0)
+        } else if (value as? STOptionalValue)?.stNil == true {
+            bytes=STInvocationArgument(value:nil,count:0,kind:1)
+        } else { preconditionFailure("Unsupported method parameter \(T.self)") }
+    }
+    deinit { memory?.deallocate() }
+}
+
+public struct STNativeMethod {
+    let name:String
+    public func call<T>(_ target:AnyObject,_ selector:Selector,_ arguments:[STNativeArgument],as type:T.Type) -> T {
+        guard name==selector.name,let receiver=target as? STNativeProviding else {
+            preconditionFailure("Invalid native target for \(name)")
+        }
+        let pointer=receiver.stNativeHandle
+        let object = type == NSObject.self || type == Optional<NSObject>.self
+        precondition(object || _isPOD(T.self),"Unsupported native result \(type)")
+        let count=object ? MemoryLayout<UnsafeMutableRawPointer?>.stride : MemoryLayout<T>.size
+        let output=UnsafeMutableRawPointer.allocate(byteCount:max(count,1),alignment:max(8,MemoryLayout<T>.alignment))
+        defer { output.deallocate() }
+        let values=arguments.map(\.bytes)
+        let success=withExtendedLifetime(arguments) {
+            st_method_invoke(pointer,name,values,UInt(values.count),output,UInt(count),object ? 1:0)
+        }
+        precondition(success != 0,"Objective-C method signature mismatch for \(name)")
+        receiver.stReadNative()
+        if object {
+            let returned=output.load(as:UnsafeMutableRawPointer?.self)
+            let result:NSObject?=returned.map { STObject(retained:$0) }
+            return result as! T
+        }
+        if type == Void.self { return () as! T }
+        return output.load(as:T.self)
+    }
+}
+
+extension NSObject {
+    public func method(for action:Selector) -> STNativeMethod? {
+        guard let receiver=self as? STNativeProviding,
+              st_method_exists(receiver.stNativeHandle,action.name) != 0 else { return nil }
+        return STNativeMethod(name:action.name)
     }
 }
 #endif

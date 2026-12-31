@@ -112,3 +112,46 @@ public enum UIAccessibility {
         CGRect(origin:view.convert(rect.origin,to:nil),size:rect.size)
     }
 }
+
+open class UIGlassEffect:UIVisualEffect {
+    public enum Style:Int { case regular, clear }
+    public let style:Style
+    public var isInteractive=false
+    public var tintColor:UIColor?
+    public init(style:Style) { self.style=style }
+}
+open class UIGlassContainerEffect:UIVisualEffect {
+    public var spacing:CGFloat=0
+}
+public enum UICornerRadius:Equatable {
+    case fixed(CGFloat)
+    case capsule
+    func value(in bounds:CGRect) -> CGFloat {
+        switch self {
+        case .fixed(let value):return max(value,0)
+        case .capsule:return min(bounds.width,bounds.height)/2
+        }
+    }
+}
+public struct UICornerConfiguration:Equatable {
+    let values:[UICornerRadius]
+    public static func corners(topLeftRadius:UICornerRadius,topRightRadius:UICornerRadius,bottomLeftRadius:UICornerRadius,bottomRightRadius:UICornerRadius)->Self {
+        Self(values:[topLeftRadius,topRightRadius,bottomRightRadius,bottomLeftRadius])
+    }
+    public static func uniformRadius(_ value:UICornerRadius)->Self { Self(values:Array(repeating:value,count:4)) }
+    public static var capsule:Self { .uniformRadius(.capsule) }
+}
+extension UIVisualEffectView {
+    func stVisualEffect(_ node:inout [String:Any]) {
+        let dark=traitCollection.userInterfaceStyle == .dark
+        if let blur=effect as? UIBlurEffect { node["material"]=blur.backdrop(dark:dark) }
+        if let glass=effect as? UIGlassEffect {
+            var parameters:[String:Any]=["dark":dark,"clear":glass.style == .clear,"interactive":glass.isInteractive]
+            if let color=glass.tintColor { parameters["tint"]=color.rgba }
+            node["glass"]=parameters
+        }
+        if let container=effect as? UIGlassContainerEffect {
+            node["glassSpacing"]=container.spacing
+        }
+    }
+}
