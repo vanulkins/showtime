@@ -32,6 +32,8 @@ struct FileInfo:Encodable {
     var modules=[String]()
     var importSites=[ImportSite]()
     var resources=[String]()
+    var baseTypes=[String:String]()
+    var connectedTypes=[String]()
     var issues=[String]()
 }
 
@@ -192,6 +194,14 @@ private final class SourceVisitor:SyntaxVisitor {
         return .skipChildren
     }
     override func visit(_ node:MacroExpansionExprSyntax) -> SyntaxVisitorContinueKind {
+        if node.macroName.text == "imageLiteral", let argument = node.arguments.first,
+           argument.label?.text == "resourceName",
+           let value = argument.expression.as(StringLiteralExprSyntax.self),
+           value.segments.count == 1, let raw = value.segments.first?.as(StringSegmentSyntax.self) {
+            info.resources.append(raw.content.text)
+            edit(node, "UIImage(named: " + value.trimmedDescription + ")!")
+            return .skipChildren
+        }
         guard node.macroName.text=="selector", node.arguments.count==1,
               let argument=node.arguments.first, argument.label == nil else { return .visitChildren }
         let expression=argument.expression
@@ -367,6 +377,16 @@ while let line=readLine() {
     visitor.walk(parsed)
     visitor.appendThunks(at:source.utf8.count)
     var info=visitor.info
+    for statement in parsed.statements {
+        guard let cls = statement.item.as(ClassDeclSyntax.self),
+              let first = cls.inheritanceClause?.inheritedTypes.first else { continue }
+        info.baseTypes[cls.name.text] = first.type.trimmedDescription
+        if cls.memberBlock.members.contains(where: {
+            $0.decl.as(VariableDeclSyntax.self)?.attributes.contains(where: {
+                $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "IBOutlet"
+            }) == true
+        }) { info.connectedTypes.append(cls.name.text) }
+    }
     if parsed.hasError { info.issues.append("Swift parser reports a syntax error") }
     print(String(decoding:try encoder.encode(info),as:UTF8.self))
 }

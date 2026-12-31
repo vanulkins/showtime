@@ -417,6 +417,7 @@ open class UIView: UIResponder, STAssociated {
     func addSubview(_ child: UIView) {
         insertSubview(child, at: subviews.count)
     }
+    open func awakeFromNib() {}
     open func layoutSubviews() {}
     open var accessibilityElements: [Any]? = nil
     #if ST_GRAPHICS

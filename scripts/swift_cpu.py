@@ -707,6 +707,15 @@ def render(repo, spec, out, host=None, modules=False):
     if host:
         source, hashes, fragments = harness(repo, spec, host, modules)
         metadata = {"harness": sha256(host), "fragments": fragments}
+        if "entryScreen" in spec:
+            entry = spec["entryScreen"]
+            metadata["entryScreen"] = entry
+            if entry.get("storyboard"):
+                path = entry["storyboard"]
+                repo.read(path)
+                if repo.blobs[path][0] != entry["storyboardBlob"]:
+                    raise ValueError("Interface Builder document changed since conversion")
+                hashes[path] = repo.blobs[path][0]
         lines = []
     else:
         source, hashes = sources(repo, spec["sources"])

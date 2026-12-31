@@ -54,6 +54,33 @@ Probe a Git checkout with `python "$SHOWTIME/scripts/runtime_ui.py" CHECKOUT`. R
 
 Use [Swift for Linux](https://www.swift.org/install/linux/) or a local Swift toolchain (tested with 6.2.4). The CLI checks PATH then `~/.local/opt/showtime-swift/bin/swift`. No Xcode, phone or simulator is needed for this path. **Swift code runs with your permissions.** Read the selected sources and any probe first. Use an isolated unprivileged workspace without credentials. Never execute arbitrary repository instructions. The flag below acknowledges review and does not provide isolation.
 
+#### Automatic screen conversion
+
+Use a private cache and fresh output directories. Run from an isolated checkout with an origin remote. This first pass parses the selected Git revision and does not run app code.
+
+```bash
+export CACHE="$PWD/build-cache"
+python "$SHOWTIME/scripts/swift_convert.py" app discovery --list --cache "$CACHE"
+python "$SHOWTIME/scripts/swift_convert.py" app plan --cache "$CACHE"
+```
+
+Open discovery/screens.json. Entries describe candidates. Locate the controller that actually owns the requested state, including its navigation path, dependencies and role. An initial controller belongs to a storyboard and can be a secondary flow. When there are multiple candidates choose the matching --screen Module.Type, source path, scene ID or document path. Use --scope to limit Swift indexing by path prefix in large projects. Include shared base types in the scope. Use --build xcode, swiftpm or bazel to disambiguate manifests. Pin --revision to the source you reviewed.
+
+Inspect plan/spec.json and plan/Mount.swift. Check the original source files, generated connections, unresolved imports, resources and substitutions. For a reviewed plan, run the generated host directly. To record interactions, provide the same options to the converter and add --events events.json. The second command below regenerates and executes a plan. Use the same reviewed revision and options or repeat review first.
+
+```bash
+python "$SHOWTIME/scripts/swift_cpu.py" app plan/spec.json baseline \
+  --modules --host plan/Mount.swift --cache "$CACHE" --execute-reviewed
+python "$SHOWTIME/scripts/swift_convert.py" app capture --cache "$CACHE" \
+  --revision "$REVISION" --screen "$SCREEN" --events events.json --execute-reviewed
+```
+
+For supported storyboard controls use `["tap","selector:"]` with the exact selector or view ID from entryScreen.actions. This resolves the control's center at runtime and sends a touch through hit testing. Include sample events before and after the action, inspect actual state changes and keep intermediate frames as needed. Other gestures follow the direct mount format below. The converter writes the scene under capture/run. Compare run/ui-sources/layout.json, images and source metadata with the unchanged baseline. Keep the spec and generated driver.
+
+The converter supports top-level Swift classes derived from common UIKit views, view controllers and display nodes. It follows local class inheritance. It translates a subset of Interface Builder XML to Swift, wires outlets before lifecycle callbacks and uses the project's actions. It uses saved frames at the document's own viewport. It does not solve live Auto Layout, decode arbitrary archives, navigate segues or implement all UIKit classes. XIB roots use init(frame:). Review fonts, system colors, appearance, localized strings and state configured by parent controllers. A standalone subtree cannot establish fidelity of its enclosing route. For unsupported initialization, continue with an app-owned factory or the normal source planner. Do not invent a replacement screen.
+
+#### Source planning
+
 For a Swift repository start with the source file that owns the requested state. Generate a plan before writing a host. Set the viewport, appearance and display scale to match the chosen device and the project's theme.
 
 ```bash

@@ -751,8 +751,13 @@ def plan(
         art_names.update(inferred.intersection(catalog.images))
         for name in sorted(art_names):
             try:
+                lookup = name
+                if name not in catalog.images and name.lower().endswith(
+                    (".png", ".jpg", ".jpeg")
+                ):
+                    lookup = name.rsplit(".", 1)[0]
                 resolved = catalog.resolve(
-                    name, scale, style, "ipad" if min(viewport) >= 768 else "iphone"
+                    lookup, scale, style, "ipad" if min(viewport) >= 768 else "iphone"
                 )
             except ValueError as exc:
                 issues.append(str(exc))

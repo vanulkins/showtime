@@ -141,7 +141,9 @@ let package=Package(name:"App",
   V = { isa=PBXFileReference; path="Layout.swift"; sourceTree="<group>"; };
   Auto = {isa=PBXFileSystemSynchronizedRootGroup; path="More"; exceptions=(E,); sourceTree="<group>";};
   E = {target=T; membershipExceptions=("Ignore.swift",);};
-  T = { isa=PBXNativeTarget; name="SharedUI"; buildPhases=(S,Script,); fileSystemSynchronizedGroups=(Auto,); };
+  Settings = { buildConfigurations=(Release,); };
+  Release = { name=Release; buildSettings={ PRODUCT_NAME="$(TARGET_NAME)"; }; };
+  T = { isa=PBXNativeTarget; name="SharedUI"; productName="Old Title"; buildConfigurationList=Settings; buildPhases=(S,Script,); fileSystemSynchronizedGroups=(Auto,); };
   S = { isa=PBXSourcesBuildPhase; files=(F /* Layout.swift */,); };
   F = { isa=PBXBuildFile; fileRef=V; };
   Script = { isa=PBXShellScriptBuildPhase; shellScript="exit 9"; };

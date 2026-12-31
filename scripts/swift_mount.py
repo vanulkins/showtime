@@ -4,7 +4,7 @@ import base64
 import re
 
 
-def host(spec, mount, events=None):
+def host(spec, mount, events=None, *, scene=None):
     kind, sep, name = mount.partition(":")
     if (
         not sep
@@ -28,7 +28,9 @@ def host(spec, mount, events=None):
         "let win = UIWindow(frame: UIScreen.main.bounds)",
         "win.makeKeyAndVisible()",
     ]
-    if kind == "controller":
+    if scene is not None:
+        lines.extend(scene.lines)
+    elif kind == "controller":
         lines.append(f"win.rootViewController = {name}()")
     elif kind == "view":
         lines.append(f"win.addSubview({name}(frame: win.bounds))")
@@ -74,6 +76,25 @@ def host(spec, mount, events=None):
             call = "stBeginTouch" if op == "down" else "stMoveTouch"
             lines.append(f"win.{call}(CGPoint(x: {args[0]}, y: {args[1]}))")
             touching = True
+        elif (
+            op == "tap"
+            and isinstance(value, str)
+            and scene is not None
+            and not touching
+        ):
+            matches = [a for a in scene.actions if value in (a["selector"], a["view"])]
+            if len(matches) != 1:
+                raise ValueError(f"Expected a single storyboard action for {value!r}")
+            target = scene.nodes[matches[0]["view"]]
+            lines.extend(
+                [
+                    "win.layoutIfNeeded()",
+                    f"win.stBeginTouch({target}.convert(CGPoint(x:{target}.bounds.midX,y:{target}.bounds.midY),to:win))",
+                    "STClock.advance()",
+                    "win.stEndTouch()",
+                ]
+            )
+            frames += 1
         elif op == "up" and not args and touching:
             lines.append("win.stEndTouch()")
             touching = False

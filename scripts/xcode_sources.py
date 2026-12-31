@@ -135,7 +135,18 @@ def targets(tree, manifest, text, target_type):
         )
         options = active.get("buildSettings", {})
         name = node["name"]
-        module = options.get("PRODUCT_MODULE_NAME", node.get("productName", name))
+        # Xcode can keep an old productName after the target is renamed.
+        # Release PRODUCT_NAME and PRODUCT_MODULE_NAME take precedence.
+        product = str(options.get("PRODUCT_NAME", node.get("productName", name)))
+        product = product.replace("$(TARGET_NAME)", name).replace(
+            "${TARGET_NAME}", name
+        )
+        module = str(options.get("PRODUCT_MODULE_NAME", product))
+        for setting, value in (("TARGET_NAME", name), ("PRODUCT_NAME", product)):
+            for expr in (setting, setting + ":c99extidentifier"):
+                module = module.replace("$(" + expr + ")", value).replace(
+                    "${" + expr + "}", value
+                )
         if "$" in module:
             module = name
         module = re.sub(r"\W", "_", module)
