@@ -6,14 +6,15 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from camera_track import CameraTrack
-from camera_stage import StageRenderer, loop_seam_report
+from camera_stage import StageRenderer, loop_seam_report, mesh_background
 from offline import validate, profile
+import compose_pilot as stage
 
 
 BASE = {"screen": [60, 20, 80, 160], "device": [50, 10, 100, 180], "radius": [7, 7]}
@@ -111,6 +112,17 @@ class CameraStageTests(unittest.TestCase):
         # Renderer stores thumbnails as arrays; accept both forms.
         arrays = [np.full((8, 8), value, dtype=np.float32) for value in (0, 1, 1)]
         self.assertTrue(loop_seam_report(*arrays, True)["passed"])
+
+
+class CameraBackgroundTests(unittest.TestCase):
+    def test_chunked_background_matches_compositor_palette(self):
+        config = json.loads(stage.DEFAULT_CONFIG.read_text())
+        config["canvas"] = {"width": 64, "height": 48}
+        with tempfile.TemporaryDirectory() as directory:
+            expected = stage.mesh_background(config, Path(directory)).convert("RGB")
+            actual = mesh_background(config)
+        difference = ImageChops.difference(expected, actual)
+        self.assertIsNone(difference.getbbox())
 
 
 class CameraPlanValidationTests(unittest.TestCase):

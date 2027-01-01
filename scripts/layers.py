@@ -117,11 +117,14 @@ class Scene:
             self.cache.move_to_end(name)
             return self.cache[name]
         with Image.open(self.folder / name) as src:
-            im = src.convert("RGBA")
-        self.bytes += im.width*im.height*4
+            if "A" in src.getbands() or "transparency" in src.info:
+                im = src.convert("RGBA")
+            else:
+                im = src.convert("RGB")
+        self.bytes += im.width*im.height*len(im.getbands())
         while self.bytes > 96*1024**2 and self.cache:
             _, old = self.cache.popitem(last=False)
-            self.bytes -= old.width*old.height*4
+            self.bytes -= old.width*old.height*len(old.getbands())
         self.cache[name] = im
         return im
 
@@ -153,16 +156,18 @@ class Scene:
             im = self.source(name)
             if im.size != (w, h):
                 im = im.resize((w, h), Image.Resampling.LANCZOS)
-            mask = im.getchannel("A")
+            mask = im.getchannel("A") if im.mode == "RGBA" else None
             if radius:
                 corners = Image.new("L", (w, h))
                 ImageDraw.Draw(corners).rounded_rectangle((0, 0, w-1, h-1), radius, 255)
-                mask = ImageChops.multiply(mask, corners)
+                mask = ImageChops.multiply(mask, corners) if mask is not None else corners
             if alpha != 255:
-                mask = mask.point(lambda p: round(p*alpha/255))
+                mask = mask.point(lambda p: round(p*alpha/255)) if mask is not None else Image.new("L", (w, h), alpha)
             if (l, t, u, v) != (x, y, right, bottom):
                 region = (l-x, t-y, u-x, v-y)
-                im, mask = im.crop(region), mask.crop(region)
+                im = im.crop(region)
+                if mask is not None:
+                    mask = mask.crop(region)
             result.paste(im, (l, t), mask)
         return result
 

@@ -22,6 +22,33 @@ from media_io import save_json, sha256
 from render_quality import audit_delivery, audit_tap_rings
 
 
+def mesh_background(config):
+    """Row-chunked mesh palette background: same formula, no full-size float buffer."""
+    bg = config["background"]
+    if bg.get("pattern") and bg.get("pattern_opacity", 0) > 0:
+        raise ValueError("Camera mesh background expects a palette without a pattern")
+    w, h = config["canvas"]["width"], config["canvas"]["height"]
+    colors = np.array([[int(c[i:i+2], 16) for i in (1, 3, 5)] for c in bg["palette"]], dtype=np.float32)
+    positions = [(0.8, 0.9), (0.35, 0.75), (0.2, 0.1), (0.65, 0.25)]
+    result = Image.new("RGB", (w, h))
+    for row in range(0, h, 64):
+        stop = min(row + 64, h)
+        yy, xx = np.mgrid[row:stop, 0:w].astype(np.float32)
+        dx, dy = xx / w - 0.5, yy / h - 0.5
+        theta = (0.35 * np.sqrt(dx * dx + dy * dy)) ** 2 * 6.4
+        px = np.clip(0.5 + dx * np.cos(theta) - dy * np.sin(theta), 0, 1)
+        py = np.clip(0.5 + dx * np.sin(theta) + dy * np.cos(theta), 0, 1)
+        total = np.zeros((stop - row, w), dtype=np.float32)
+        mixed = np.zeros((stop - row, w, 3), dtype=np.float32)
+        for color, (x, y) in zip(colors, positions):
+            weight = np.maximum(0, 0.92 - np.sqrt((px - x) ** 2 + (py - y) ** 2)) ** 3
+            total += weight
+            mixed += weight[:, :, None] * color
+        mixed /= np.maximum(total[:, :, None], 1e-9)
+        result.paste(Image.fromarray(np.uint8(np.clip(mixed, 0, 255))), (0, row))
+    return result
+
+
 def _place(image, box, canvas):
     """Resize the visible part of image placed at integer box onto canvas."""
     dx, dy, dw, dh = box
@@ -34,7 +61,7 @@ def _place(image, box, canvas):
     source = (max(0.0, (x0 - dx) / dw * width), max(0.0, (y0 - dy) / dh * height),
               min(float(width), (x1 - dx) / dw * width),
               min(float(height), (y1 - dy) / dh * height))
-    part = image.crop(source).resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
+    part = image.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS, box=source)
     return part, (x0, y0, x1, y1)
 
 
@@ -51,41 +78,48 @@ class StageRenderer:
         self._cache_key = None
         self._cache = None
 
-    def _device_parts(self, box):
-        part, area = _place(self.device_image, box, self.canvas)
-        if part is None:
-            return None, None, None
-        alpha = Image.new("L", self.canvas, 0)
-        alpha.paste(part.getchannel("A"), (area[0], area[1]))
-        return part, area, ImageChops.invert(alpha)
-
     def render(self, screen_image, frame):
         screen_box = tuple(self.track.screen_box(frame))
         device_box = tuple(self.track.device_box(frame))
         key = (screen_box, device_box)
         if key == self._cache_key and self._cache is not None:
             return self._cache
-        base = self.background.copy()
-        device_part, device_area, device_hole = self._device_parts(device_box)
+        canvas = self.background.copy()
+        device_part, device_area = _place(self.device_image, device_box, self.canvas)
         if device_part is not None:
-            base.paste(device_part, (device_area[0], device_area[1]), device_part)
-        screen_part, screen_area = _place(screen_image.convert("RGB"), screen_box, self.canvas)
+            canvas.paste(device_part, (device_area[0], device_area[1]), device_part)
+        if screen_image.mode != "RGB":
+            screen_image = screen_image.convert("RGB")
+        screen_part, screen_area = _place(screen_image, screen_box, self.canvas)
         if screen_part is not None:
             zoom = screen_box[2] / float(self.base_geometry["screen"][2])
             rx, ry = self.track.radius
             corners_full = stage.rounded_mask((screen_box[2], screen_box[3]),
                                               (max(1, round(rx * zoom)), max(1, round(ry * zoom))))
             rx0, ry0 = screen_area[0] - screen_box[0], screen_area[1] - screen_box[1]
-            corners = corners_full.crop((rx0, ry0, rx0 + (screen_area[2] - screen_area[0]),
-                                         ry0 + (screen_area[3] - screen_area[1])))
-            mask = Image.new("L", (screen_area[2] - screen_area[0], screen_area[3] - screen_area[1]), 0)
-            mask.paste(corners, (0, 0))
-            if device_hole is not None:
-                hole = device_hole.crop(screen_area)
+            mask = corners_full.crop((rx0, ry0, rx0 + screen_part.width,
+                                      ry0 + screen_part.height))
+            del corners_full
+            if device_part is not None:
+                # Only the overlapping bezel alpha is needed; outside the device the mask is open.
+                hole = Image.new("L", screen_part.size, 255)
+                ax, ay = device_area[0], device_area[1]
+                ix0, iy0 = max(screen_area[0], ax), max(screen_area[1], ay)
+                ix1 = min(screen_area[2], ax + device_part.width)
+                iy1 = min(screen_area[3], ay + device_part.height)
+                if ix1 > ix0 and iy1 > iy0:
+                    bezel = device_part.getchannel("A").crop(
+                        (ix0 - ax, iy0 - ay, ix1 - ax, iy1 - ay))
+                    hole.paste(ImageChops.invert(bezel),
+                               (ix0 - screen_area[0], iy0 - screen_area[1]))
+                    del bezel
                 mask = ImageChops.multiply(mask, hole)
-            base.paste(screen_part, (screen_area[0], screen_area[1]), mask)
-        self._cache_key, self._cache = key, base
-        return base
+                del hole
+            canvas.paste(screen_part, (screen_area[0], screen_area[1]), mask)
+            del mask
+        del device_part
+        self._cache_key, self._cache = key, canvas
+        return canvas
 
 
 def build_event_report(plan, tap, track, tap_width):
@@ -178,7 +212,7 @@ def render(plan_path, folder, out, config, scene, track, events_journal):
         tmp = Path(temporary)
         work = tmp / "work"
         work.mkdir()
-        background = stage.mesh_background(config, work).convert("RGB")
+        background = mesh_background(config)
         with Image.open(config["device"]["source"]) as device:
             device_image = device.convert("RGBA")
         renderer = StageRenderer(config, background, device_image, track, canvas)
