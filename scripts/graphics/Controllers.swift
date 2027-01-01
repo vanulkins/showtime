@@ -102,6 +102,11 @@ open class UIWindow:UIView {
         public static let statusBar=Level(rawValue:1000)
         public static let alert=Level(rawValue:2000)
     }
+    private var stTraits = UITraitCollection.current
+    private var stLastLayoutSize = CGSize.zero
+    private var stHasLayout = false
+    private var stPendingTransitionDuration: TimeInterval = 0.3
+    open override var traitCollection:UITraitCollection { stTraits }
     public var windowLevel:Level = .normal
     public var windowScene:UIWindowScene?=UIWindowScene()
     public var screen=UIScreen.main
@@ -123,7 +128,12 @@ open class UIWindow:UIView {
             }
         }
     }
-    public override init(frame:CGRect) { super.init(frame:frame); isHidden=true }
+    public override init(frame:CGRect) {
+        super.init(frame:frame)
+        isHidden=true
+        stLastLayoutSize=frame.size
+        stTraits=UITraitCollection(size:frame.size,userInterfaceStyle:UITraitCollection.current.userInterfaceStyle)
+    }
     public convenience init(windowScene:UIWindowScene) {
         self.init(frame:windowScene.screen.bounds)
         self.windowScene=windowScene
@@ -142,14 +152,63 @@ open class UIWindow:UIView {
     }
     open func _update(toInterfaceOrientation raw:Int32,duration:Double,force:Bool) {
         guard let o=UIInterfaceOrientation(rawValue:Int(raw)) else { return }
-        if o.isPortrait != (bounds.height>=bounds.width) { frame.size=CGSize(width:bounds.height,height:bounds.width) }
+        if o.isPortrait != (bounds.height>=bounds.width) {
+            stPendingTransitionDuration=duration
+            frame.size=CGSize(width:bounds.height,height:bounds.width)
+        }
         windowScene?.interfaceOrientation=o
         layoutIfNeeded()
     }
     public func makeKey() { UIApplication.shared.keyWindow=self }
     public func makeKeyAndVisible() { makeKey(); isHidden=false; layoutIfNeeded() }
     public func resignKey() { if isKeyWindow { UIApplication.shared.keyWindow=nil } }
-    open override func layoutSubviews() { rootViewController?.view.frame=bounds }
+    private func stControllers() -> [UIViewController] {
+        guard let root=rootViewController else { return [] }
+        var result=[UIViewController]()
+        func visit(_ controller:UIViewController) {
+            result.append(controller)
+            for child in controller.children { visit(child) }
+            if let presented=controller.presentedViewController { visit(presented) }
+        }
+        visit(root)
+        return result
+    }
+    private func stRefreshTraits() -> Bool {
+        let previous=stTraits
+        let current=UITraitCollection(size:bounds.size,userInterfaceStyle:UITraitCollection.current.userInterfaceStyle)
+        stTraits=current
+        return !previous.stMatches(current)
+    }
+    open override func layoutSubviews() {
+        let size=bounds.size
+        let first = !stHasLayout
+        let resized = !first && size != stLastLayoutSize
+        if first { stHasLayout=true; stLastLayoutSize=size }
+        if resized { stLastLayoutSize=size }
+        let previousTraits=stTraits
+        let traitsChanged=stRefreshTraits()
+        if resized {
+            let duration=stPendingTransitionDuration
+            stPendingTransitionDuration=0.3
+            let coordinator=STTransitionCoordinator(duration)
+            let controllers=stControllers()
+            for controller in controllers { controller.stActiveTransitionCoordinator=coordinator }
+            for controller in controllers { controller.viewWillTransition(to:size,with:coordinator) }
+            for controller in controllers { controller.stActiveTransitionCoordinator=nil }
+            if traitsChanged { for controller in controllers { controller.traitCollectionDidChange(previousTraits) } }
+        } else if traitsChanged {
+            for controller in stControllers() { controller.traitCollectionDidChange(previousTraits) }
+        }
+        guard let root=rootViewController else { return }
+        root.view.frame=bounds
+        if let presented=root.presentedViewController, let v=presented.viewIfLoaded, v.superview === self { v.frame=bounds }
+        root.view.stSafeAreaDidChange()
+        root.stLayout()
+        if let presented=root.presentedViewController, let v=presented.viewIfLoaded, v.superview === self {
+            v.stSafeAreaDidChange()
+            presented.stLayout()
+        }
+    }
 }
 
 public enum UIModalPresentationStyle:Int {
@@ -164,6 +223,17 @@ public protocol UIViewControllerTransitionCoordinator:UIViewControllerTransition
     @discardableResult func animate(alongsideTransition:((UIViewControllerTransitionCoordinatorContext)->Void)?,
                                    completion:((UIViewControllerTransitionCoordinatorContext)->Void)?) -> Bool
 }
+final class STTransitionCoordinator:UIViewControllerTransitionCoordinator {
+    let transitionDuration:TimeInterval
+    var isCancelled:Bool { false }
+    init(_ duration:TimeInterval) { transitionDuration=max(0,duration) }
+    @discardableResult func animate(alongsideTransition:((UIViewControllerTransitionCoordinatorContext)->Void)?,
+                                   completion:((UIViewControllerTransitionCoordinatorContext)->Void)?) -> Bool {
+        alongsideTransition?(self)
+        completion?(self)
+        return true
+    }
+}
 
 open class UIViewController:UIResponder {
     #if ST_OBJC
@@ -173,7 +243,12 @@ open class UIViewController:UIResponder {
     private var loading=false
     open var view:UIView! {
         get { loadViewIfNeeded(); return backing }
-        set { backing=newValue }
+        set {
+            backing=newValue
+            newValue?.stOwnerController=self
+            newValue?.stSetAdditionalSafeAreaInsets(additionalSafeAreaInsets)
+            if !loading { newValue?.stUpdateSafeArea() }
+        }
     }
     open var isViewLoaded:Bool { backing != nil }
     open var viewIfLoaded:UIView? { backing }
@@ -184,7 +259,10 @@ open class UIViewController:UIResponder {
         loadView()
         loading=false
         precondition(backing != nil,"loadView must assign a view")
+        backing?.stOwnerController=self
+        backing?.stSetAdditionalSafeAreaInsets(additionalSafeAreaInsets)
         viewDidLoad()
+        backing?.stUpdateSafeArea()
     }
     public override convenience init() { self.init(nibName:nil,bundle:nil) }
     public init(nibName:String?,bundle:Bundle?) {
@@ -213,10 +291,25 @@ open class UIViewController:UIResponder {
     open var prefersHomeIndicatorAutoHidden:Bool { false }
     open var supportedInterfaceOrientations:UIInterfaceOrientationMask { .allButUpsideDown }
     open var shouldAutorotate:Bool { true }
-    open var traitCollection:UITraitCollection { UITraitCollection.current }
-    open var transitionCoordinator:UIViewControllerTransitionCoordinator? { nil }
+    private var stLastSafeAreaInsets:UIEdgeInsets = .zero
+    var stActiveTransitionCoordinator:UIViewControllerTransitionCoordinator?
+    open var additionalSafeAreaInsets:UIEdgeInsets = .zero {
+        didSet {
+            guard additionalSafeAreaInsets != oldValue else { return }
+            guard let view=viewIfLoaded else { return }
+            view.stSetAdditionalSafeAreaInsets(additionalSafeAreaInsets)
+            view.stSafeAreaDidChange()
+        }
+    }
+    open var traitCollection:UITraitCollection { viewIfLoaded?.traitCollection ?? UITraitCollection.current }
+    open var transitionCoordinator:UIViewControllerTransitionCoordinator? { stActiveTransitionCoordinator }
     open func traitCollectionDidChange(_ previousTraitCollection:UITraitCollection?) {}
     open func viewSafeAreaInsetsDidChange() {}
+    func stUpdateSafeAreaInsets(_ insets:UIEdgeInsets) {
+        guard insets != stLastSafeAreaInsets else { return }
+        stLastSafeAreaInsets=insets
+        viewSafeAreaInsetsDidChange()
+    }
     public static func attemptRotationToDeviceOrientation() {
         let o=UIDevice.current.orientation
         UIApplication.shared.keyWindow?._update(toInterfaceOrientation:Int32(o.rawValue),duration:0,force:false)

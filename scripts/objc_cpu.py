@@ -43,6 +43,21 @@ ANIMATIONS = {
 }
 
 
+COMPATIBILITY_HEADER = """#ifndef ST_OBJC_COMPATIBILITY_H
+#define ST_OBJC_COMPATIBILITY_H
+#ifndef NS_CLOSED_ENUM
+#define NS_CLOSED_ENUM(...) NS_ENUM(__VA_ARGS__)
+#endif
+#endif
+"""
+
+
+def compatibility_header(folder):
+    path = folder / "STObjCCompatibility.h"
+    path.write_text(COMPATIBILITY_HEADER)
+    return ["-include", str(path)]
+
+
 def wrappers(module, exports):
     """Emit type checked calls. The project header remains the authority for each call."""
     header, body, swift = [], [], ["@_exported import UIKit", "import STBridge"]
@@ -151,6 +166,7 @@ def build(repo, modules, folder, hashes, env, consumers=None):
         (headers / part).symlink_to(
             swift / "lib/swift" / part, target_is_directory=True
         )
+    compat = compatibility_header(headers)
     lib = swift / "lib/swift/linux"
     extra = swift.parents[1] / "deps/usr/lib/x86_64-linux-gnu"
     gcc = swift.parents[1] / "gcc/usr"
@@ -174,6 +190,7 @@ def build(repo, modules, folder, hashes, env, consumers=None):
         "-I" + str(ROOT),
         "-fPIC",
         "-shared",
+        *compat,
     ]
     if gcc.is_dir():
         cmd.append("--gcc-toolchain=" + str(gcc))

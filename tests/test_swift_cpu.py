@@ -235,3 +235,68 @@ stSample("finish",root)
                 with Image.open(root / "run/ui-sources" / (name + ".png")) as img:
                     self.assertEqual(img.getpixel((20, 25))[:3], color)
                     self.assertEqual(img.getpixel((20, 90))[:3], (255, 255, 255))
+
+    @unittest.skipUnless(
+        shutil.which("swift")
+        or (Path.home() / ".local/opt/showtime-swift/bin/swift").exists(),
+        "optional Swift toolchain",
+    )
+    def test_pasteboard_and_vector(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            url = "https://example.org/ui"
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(root), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            git("remote", "add", "origin", url)
+            (root / "Marker.swift").write_text("import UIKit\n")
+            git("add", "Marker.swift")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "Marker",
+            )
+            host = root / "Host.swift"
+            host.write_text("""
+let pasteboard = UIPasteboard.general
+precondition(pasteboard.string == nil && !pasteboard.hasStrings && pasteboard.changeCount == 0)
+pasteboard.string = "address"
+precondition(pasteboard.string == "address" && pasteboard.hasStrings)
+precondition(pasteboard.changeCount == 1)
+pasteboard.string = "address"
+precondition(pasteboard.changeCount == 1)
+pasteboard.setString("link")
+precondition(pasteboard.string == "link" && pasteboard.strings == ["link"] && pasteboard.changeCount == 2)
+pasteboard.string = nil
+precondition(!pasteboard.hasStrings && pasteboard.changeCount == 3)
+let vector = CGVector(dx: 3, dy: -4)
+precondition(vector == CGVector(dx: 3, dy: -4) && vector != CGVector.zero)
+precondition(CGVector.zero.dx == 0 && CGVector.zero.dy == 0)
+let root = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+root.backgroundColor = .white
+let box = UIView(frame: CGRect(x: 1, y: 1, width: 8, height: 8))
+box.backgroundColor = .red
+root.addSubview(box)
+stSample("start", root)
+""")
+            modules = sys.platform == "linux"
+            spec = dict(
+                app="UI",
+                repository=url,
+                viewport=[10, 10],
+                scale=1,
+                sources=["Marker.swift"],
+                lowerControls=True,
+            )
+            repo = swift_cpu.Checkout(root, url, git("rev-parse", "HEAD"))
+            swift_cpu.render(repo, spec, root / "run", host, modules)
+            output = json.loads((root / "run/ui-sources/layout.json").read_text())
+            self.assertIn("start", output["frames"])

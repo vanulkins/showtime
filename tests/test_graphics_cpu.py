@@ -1,3 +1,5 @@
+import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -6,6 +8,7 @@ import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -292,3 +295,172 @@ class GraphicsTests(unittest.TestCase):
                 r, g, b = im.getpixel((140, 70))
                 self.assertLess(abs(r - b), 5)
                 self.assertEqual(g, 0)
+
+    @unittest.skipUnless(HAS_GRAPHICS, "requires Linux with Pango and Cairo headers")
+    def test_safe_area_lifecycle_and_transition(self):
+        host_code = """
+final class SafeProbeView: UIView {
+    var insetChanges = 0
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        insetChanges += 1
+    }
+}
+final class SafeProbeController: UIViewController {
+    let content = SafeProbeView()
+    var safeChanges = 0
+    var traitChanges = 0
+    var transitions: [(CGSize, Double)] = []
+    override func loadView() {
+        let v = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        v.backgroundColor = .white
+        let red = UIView(frame: CGRect(x: 20, y: 20, width: 60, height: 60))
+        red.backgroundColor = .red
+        v.addSubview(red)
+        let blue = UIView(frame: CGRect(x: 260, y: 700, width: 80, height: 80))
+        blue.backgroundColor = .blue
+        v.addSubview(blue)
+        view = v
+        v.addSubview(content)
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        content.frame = view.bounds
+    }
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        safeChanges += 1
+    }
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        traitChanges += 1
+    }
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        transitions.append((size, coordinator.transitionDuration))
+    }
+}
+let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+window.backgroundColor = .white
+let root = SafeProbeController()
+let child = SafeProbeController()
+window.rootViewController = root
+root.addChild(child)
+child.view.frame = root.view.bounds
+root.view.addSubview(child.view)
+window.makeKeyAndVisible()
+window.safeAreaInsets = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+window.layoutIfNeeded()
+let portrait = UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+precondition(window.safeAreaInsets == portrait)
+precondition(root.view.safeAreaInsets == portrait)
+precondition(root.content.safeAreaInsets == portrait)
+precondition(child.view.safeAreaInsets == portrait)
+precondition(child.content.safeAreaInsets == portrait)
+precondition(root.view.safeAreaLayoutGuide.layoutFrame == CGRect(x: 0, y: 59, width: 390, height: 751))
+precondition(root.safeChanges > 0 && root.content.insetChanges > 0)
+precondition(child.safeChanges > 0 && child.content.insetChanges > 0)
+let beforeRoot = root.safeChanges
+let beforeChild = child.safeChanges
+root.additionalSafeAreaInsets = UIEdgeInsets(top: 10, left: 5, bottom: 6, right: 7)
+window.layoutIfNeeded()
+let extra = UIEdgeInsets(top: 69, left: 5, bottom: 40, right: 7)
+precondition(root.view.safeAreaInsets == extra)
+precondition(root.content.safeAreaInsets == extra)
+precondition(child.view.safeAreaInsets == extra)
+precondition(root.safeChanges > beforeRoot && child.safeChanges > beforeChild)
+precondition(root.view.safeAreaLayoutGuide.layoutFrame == CGRect(x: 5, y: 69, width: 378, height: 735))
+root.additionalSafeAreaInsets = .zero
+window.layoutIfNeeded()
+precondition(root.view.safeAreaInsets == portrait)
+let traitBefore = root.traitChanges + child.traitChanges
+window._update(toInterfaceOrientation: Int32(UIInterfaceOrientation.landscapeLeft.rawValue), duration: 0.25, force: true)
+precondition(window.bounds.size == CGSize(width: 844, height: 390))
+precondition(root.transitions.count == 1 && root.transitions[0].0 == CGSize(width: 844, height: 390))
+precondition(abs(root.transitions[0].1 - 0.25) < 0.0001)
+precondition(child.transitions.count == 1 && child.transitions[0].0 == CGSize(width: 844, height: 390))
+precondition(root.traitChanges + child.traitChanges > traitBefore)
+root.content.frame = root.view.bounds
+child.view.frame = root.view.bounds
+child.content.frame = child.view.bounds
+window.layoutIfNeeded()
+let landscape = UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59)
+window.safeAreaInsets = landscape
+window.layoutIfNeeded()
+precondition(root.view.safeAreaInsets == landscape)
+precondition(root.content.safeAreaInsets == landscape)
+precondition(child.view.safeAreaInsets == landscape)
+stSample("done", window)
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(path), *args], text=True
+                ).strip()
+
+            url = "https://example.org/safe-area"
+            git("init", "-q")
+            git("remote", "add", "origin", url)
+            (path / "Marker.swift").write_text("enum SafeAreaMarker {}\n")
+            git("add", "Marker.swift")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.org",
+                "commit",
+                "-qm",
+                "init",
+            )
+            repo = swift_cpu.Checkout(path, url, git("rev-parse", "HEAD"))
+            host = path / "host.swift"
+            host.write_text(host_code)
+            swift_cpu.render(
+                repo,
+                {
+                    "app": "SafeArea",
+                    "graphics": True,
+                    "repository": url,
+                    "sources": ["Marker.swift"],
+                    "viewport": [844, 390],
+                    "scale": 1,
+                },
+                path / "run",
+                host,
+                True,
+            )
+            output = json.loads((path / "run/ui-sources/layout.json").read_text())
+            self.assertIn("frames", output)
+            self.assertIn("done", output["frames"])
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("resvg_py"), "resvg-py required for SVG assets"
+    )
+    def test_svg_with_doctype(self):
+        svg = b"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+<path d="M4 4h16v16H4z" fill="#ff0000"/></svg>"""
+        import source_art
+
+        self.assertIn("<!DOCTYPE svg", source_art.validate_svg(svg))
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            used = {}
+            with patch.object(source_art, "blob", return_value=svg):
+                graphics_cpu.prepare_assets(
+                    None, {"assets": {"Chevron": "assets/chevron.svg"}}, folder, used, 1
+                )
+            mapping = json.loads((folder / "graphics-assets.json").read_text())
+            self.assertEqual(mapping["Chevron"]["scale"], 1)
+            self.assertEqual(
+                used["assets/chevron.svg"], hashlib.sha256(svg).hexdigest()
+            )
+            with Image.open(folder / mapping["Chevron"]["path"]) as im:
+                self.assertEqual(im.size, (24, 24))
+                self.assertEqual(im.getpixel((12, 12))[:3], (255, 0, 0))
+        entity = b'<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"></svg>'
+        with self.assertRaises(ValueError):
+            source_art.validate_svg(entity)

@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import objc_cpu
 import swift_cpu
 
 PREFIX = Path(
@@ -130,3 +132,54 @@ class NativeControlTest(unittest.TestCase):
             for name, color in [("before", (255, 0, 0)), ("after", (0, 0, 255))]:
                 with Image.open(path / "run/ui-sources" / (name + ".png")) as im:
                     self.assertEqual(im.getpixel((20, 20)), color)
+
+    @unittest.skipUnless(
+        sys.platform == "linux"
+        and (PREFIX / "include/Foundation/Foundation.h").exists(),
+        "requires GNUstep with libobjc2",
+    )
+    def test_closed_enum_header_import(self):
+        header = """#import <Foundation/Foundation.h>
+typedef NS_CLOSED_ENUM(uint8_t, TLFieldKind) {
+    TLFieldKindInt32 = 0,
+    TLFieldKindInt64 = 1
+};
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(path), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            url = "https://example.org/fields"
+            git("remote", "add", "origin", url)
+            (path / "TLField.h").write_text(header)
+            git("add", "TLField.h")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.org",
+                "commit",
+                "-qm",
+                "init",
+            )
+            repo = swift_cpu.Checkout(path, url, git("rev-parse", "HEAD"))
+            folder = path / "native"
+            folder.mkdir()
+            hashes = {}
+            modules = {
+                "Fields": {
+                    "files": ["TLField.h"],
+                    "imports": ["TLField.h"],
+                    "include": ["."],
+                    "autoExport": True,
+                }
+            }
+            objc_cpu.build(repo, modules, folder, hashes, dict(os.environ))
+            report = json.loads((folder / "objc-exports.json").read_text())
+            self.assertIn("Fields", report)
+            self.assertEqual(hashes["TLField.h"], repo.blobs["TLField.h"][0])
