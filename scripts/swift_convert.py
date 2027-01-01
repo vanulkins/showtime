@@ -40,13 +40,18 @@ def discover(tree, graph, scope=None):
     classes = {}
     with tempfile.TemporaryDirectory() as work:
         for path, info in swift_focus.Reader(tree, Path(work)).files(paths):
-            for name, base in info["baseTypes"].items():
+            bases = dict(info["baseTypes"])
+            for component in info.get("declarativeViews", []):
+                if "SwiftUI" in info["modules"]:
+                    bases[component] = "SwiftUI.View"
+            for name, base in bases.items():
                 for owner in graph.owners[path]:
                     classes.setdefault((owner, name), []).append(
-                        (path, base.split(".")[-1], name in info["connectedTypes"])
+                        (path, base if base=="SwiftUI.View" else base.split(".")[-1], name in info["connectedTypes"])
                     )
     results = []
     kinds = {
+        "SwiftUI.View": "swiftui",
         "UIViewController": "controller",
         "UIView": "view",
         "ASDisplayNode": "node",
@@ -131,6 +136,7 @@ def convert(
     scale=3,
     style="light",
     viewport=None,
+    insets=None,
     events=None,
     list_only=False,
     execute=False,
@@ -150,14 +156,16 @@ def convert(
             for c, _ in swift_storyboard.scenes(repo.read(path))
             if c.get("id") == root["scene"]
         )
-        scene = swift_storyboard.Scene(controller, style)
-        if viewport and tuple(viewport) != scene.viewport:
+        scene = swift_storyboard.Scene(controller, style, insets)
+        if viewport and tuple(viewport) != scene.viewport and not scene.rule_count:
             raise ValueError("This storyboard backend requires its saved viewport")
-        viewport = scene.viewport
+        viewport = viewport or scene.viewport
         root = dict(
             root,
             storyboardBlob=tree.blobs[path],
             actions=scene.actions,
+            constraints=scene.rule_count,
+            safeArea=scene.insets,
             notes=sorted(scene.notes),
         )
     elif root["requiresOutlets"]:
@@ -208,6 +216,7 @@ def main():
         "--build", choices=("auto", "swiftpm", "bazel", "xcode"), default="auto"
     )
     parser.add_argument("--appearance", choices=("light", "dark"), default="light")
+    parser.add_argument("--safe-area", type=float, nargs=4, metavar=("TOP","LEFT","BOTTOM","RIGHT"))
     parser.add_argument("--viewport", type=int, nargs=2)
     parser.add_argument("--scale", type=int, choices=(1, 2, 3, 4), default=3)
     parser.add_argument("--events", type=Path)
@@ -232,6 +241,7 @@ def main():
                 scale=args.scale,
                 style=args.appearance,
                 viewport=args.viewport,
+                insets=args.safe_area,
                 events=json.loads(args.events.read_text()) if args.events else None,
                 list_only=args.list,
                 execute=args.execute_reviewed,

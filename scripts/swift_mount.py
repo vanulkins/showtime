@@ -8,10 +8,10 @@ def host(spec, mount, events=None, *, scene=None):
     kind, sep, name = mount.partition(":")
     if (
         not sep
-        or kind not in ("controller", "view", "node")
+        or kind not in ("controller", "view", "node", "swiftui")
         or not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", name, re.ASCII)
     ):
-        raise ValueError("Expected controller:Type, view:Type or node:Type")
+        raise ValueError("Expected controller:Type, view:Type, node:Type or swiftui:Type")
     module = spec["app"]
     if (
         not re.fullmatch(r"[A-Za-z_]\w*", module, re.ASCII)
@@ -21,6 +21,8 @@ def host(spec, mount, events=None, *, scene=None):
     if not spec.get("graphics"):
         raise ValueError("Mount requires a graphics plan")
     lines = ["import Foundation"]
+    if kind == "swiftui":
+        lines.append("import SwiftUI")
     if not spec.get("hostFile"):
         lines.append("@testable import " + module)
     lines += [
@@ -30,6 +32,8 @@ def host(spec, mount, events=None, *, scene=None):
     ]
     if scene is not None:
         lines.extend(scene.lines)
+    elif kind == "swiftui":
+        lines.append(f"win.rootViewController = UIHostingController(rootView:{name}())")
     elif kind == "controller":
         lines.append(f"win.rootViewController = {name}()")
     elif kind == "view":

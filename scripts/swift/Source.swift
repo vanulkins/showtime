@@ -33,6 +33,7 @@ struct FileInfo:Encodable {
     var importSites=[ImportSite]()
     var resources=[String]()
     var baseTypes=[String:String]()
+    var declarativeViews=[String]()
     var connectedTypes=[String]()
     var issues=[String]()
 }
@@ -355,6 +356,50 @@ private final class SourceVisitor:SyntaxVisitor {
     }
 }
 
+// Retry only a local binding on a line rejected by Swift's constraint solver.
+// Preserve the original expression and the order of its evaluations.
+private final class LocalChains: SyntaxVisitor {
+    var edits = [Change]()
+    let locations: SourceLocationConverter
+    let lines: Set<Int>
+    init(_ file: SourceFileSyntax, lines: Set<Int>) {
+        self.locations = SourceLocationConverter(fileName:"source",tree:file)
+        self.lines = lines
+        super.init(viewMode:.sourceAccurate)
+    }
+    override func visit(_ node: FunctionCallExprSyntax) -> SyntaxVisitorContinueKind {
+        // Negative lines are main actor diagnostics. Preserve actor enforcement at runtime.
+        guard let member=node.calledExpression.as(MemberAccessExprSyntax.self),
+              let receiver=member.base?.as(DeclReferenceExprSyntax.self),
+              receiver.baseName.text.first?.isUppercase == true,
+              node.arguments.isEmpty, node.trailingClosure == nil,
+              lines.contains(-locations.location(for:member.declName.positionAfterSkippingLeadingTrivia).line),
+              let binding=node.parent?.as(InitializerClauseSyntax.self),
+              binding.value.id == node.id else { return .visitChildren }
+        edits.append(Change(start:node.positionAfterSkippingLeadingTrivia.utf8Offset,
+            end:node.endPositionBeforeTrailingTrivia.utf8Offset,
+            text:"MainActor.assumeIsolated { "+node.trimmedDescription+" }"))
+        return .skipChildren
+    }
+    override func visit(_ node: VariableDeclSyntax) -> SyntaxVisitorContinueKind {
+        let start = node.positionAfterSkippingLeadingTrivia
+        guard lines.contains(locations.location(for:start).line),
+              node.parent?.parent?.parent?.is(CodeBlockSyntax.self) == true,
+              node.bindings.count == 1, node.attributes.isEmpty, node.modifiers.isEmpty,
+              let binding=node.bindings.first, binding.typeAnnotation == nil,
+              let outer=binding.initializer?.value.as(FunctionCallExprSyntax.self),
+              let access=outer.calledExpression.as(MemberAccessExprSyntax.self),
+              let base=access.base?.as(FunctionCallExprSyntax.self),
+              let inner=base.calledExpression.as(MemberAccessExprSyntax.self),
+              inner.base?.is(DeclReferenceExprSyntax.self) == true,
+              base.trailingClosure != nil else { return .visitChildren }
+        let name="__stIntermediate_1_"+String(start.utf8Offset)
+        edits.append(Change(start:start.utf8Offset,end:start.utf8Offset,text:"let "+name+" = "+base.trimmedDescription+"; "))
+        edits.append(Change(start:base.positionAfterSkippingLeadingTrivia.utf8Offset,
+            end:base.endPositionBeforeTrailingTrivia.utf8Offset,text:name))
+        return .skipChildren
+    }
+}
 let isIndex=CommandLine.arguments.contains("--index")
 let encoder=JSONEncoder()
 encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
@@ -372,12 +417,23 @@ while let line=readLine() {
         print(String(decoding: try encoder.encode(data), as: UTF8.self))
         continue
     }
+    if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--split" {
+        let lines = Set(CommandLine.arguments[2].split(separator:",").compactMap { Int($0) })
+        let split = LocalChains(parsed,lines:lines)
+        split.walk(parsed)
+        print(String(decoding:try encoder.encode(split.edits),as:UTF8.self))
+        continue
+    }
     let visitor=SourceVisitor(indexing:isIndex)
     if isIndex { visitor.declarations(parsed.statements) }
     visitor.walk(parsed)
     visitor.appendThunks(at:source.utf8.count)
     var info=visitor.info
     for statement in parsed.statements {
+        if let decl=statement.item.as(StructDeclSyntax.self),
+           decl.inheritanceClause?.inheritedTypes.contains(where:{ ["View","SwiftUI.View"].contains($0.type.trimmedDescription) }) == true {
+            info.declarativeViews.append(decl.name.text)
+        }
         guard let cls = statement.item.as(ClassDeclSyntax.self),
               let first = cls.inheritanceClause?.inheritedTypes.first else { continue }
         info.baseTypes[cls.name.text] = first.type.trimmedDescription

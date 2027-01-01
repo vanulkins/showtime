@@ -60,7 +60,7 @@ def scenes(source):
 
 
 class Scene:
-    def __init__(self, controller, style):
+    def __init__(self, controller, style, insets=None):
         self.controller = controller
         self.style = style
         self.assets = set()
@@ -81,18 +81,18 @@ class Scene:
         if not (w.is_integer() and h.is_integer() and min(w, h) > 0):
             raise ValueError("Expected an integral storyboard viewport")
         self.viewport = (int(w), int(h))
-        if root.find(".//constraint") is not None:
-            self.notes.add(
-                "Uses Interface Builder's saved frames at the authored size. Constraints are not re-solved."
-            )
+        import ib_constraints
+        self.constraint_ids = {}
         self.emit(root)
+        self.rule_count = ib_constraints.compile_rules(self, root, insets)
+        destinations = {**self.nodes, **self.constraint_ids}
         if not is_view:
             self.lines.append("owner.view = v0")
         for item in controller.findall("./connections/*"):
-            if item.tag != "outlet" or item.get("destination") not in self.nodes:
+            if item.tag != "outlet" or item.get("destination") not in destinations:
                 raise ValueError("Unresolved controller connection")
             prop = identifier(item.get("property"))
-            self.lines.append(f"owner.{prop} = {self.nodes[item.get('destination')]}")
+            self.lines.append(f"owner.{prop} = {destinations[item.get('destination')]}")
         self.lines += [f"v{i}.awakeFromNib()" for i in reversed(range(len(self.nodes)))]
         if is_view:
             self.notes.add(
@@ -144,10 +144,19 @@ class Scene:
         add = self.lines.append
         if item is self.controller:
             add(f"let {var} = owner")
+        elif parent is None:
+            add(f"let {var} = {TYPES[tag]}(frame:win.bounds)")
         else:
             add(
                 f"let {var} = {TYPES[tag]}(frame: CGRect(x:{x}, y:{y}, width:{w}, height:{h}))"
             )
+        if parent and item.get("translatesAutoresizingMaskIntoConstraints")=="NO" and item.get("fixedFrame")!="YES":
+            add(f"{var}.translatesAutoresizingMaskIntoConstraints = false")
+            for axis in ("horizontal","vertical"):
+                for trait,method in [("Hugging","Hugging"),("CompressionResistance","CompressionResistance")]:
+                    priority = item.get(axis+trait+"Priority")
+                    if priority:
+                        add(f"{var}.setContent{method}Priority(UILayoutPriority({number(priority)}), for:.{axis})")
         if parent:
             add(f"{parent}.addSubview({var})")
         for attr, prop in [

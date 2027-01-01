@@ -144,3 +144,44 @@ def prepare(swift, folder, env, inputs, host):
             else:
                 host = after
     return updated, host, report
+
+
+def retry_host(swift, folder, env, paths, diagnostic):
+    """Retry a compiler-rejected host once, with audited syntax-local changes."""
+    import re
+    from collections import defaultdict
+
+    lines = defaultdict(set)
+    for line in diagnostic.splitlines():
+        match = re.match(r"([^:]+):(\d+):\d+: error: (.+)", line)
+        if not match or match[1] not in paths:
+            continue
+        if "unable to type-check this expression in reasonable time" in match[3]:
+            lines[match[1]].add(int(match[2]))
+        elif "call to main actor-isolated static method" in match[3]:
+            lines[match[1]].add(-int(match[2]))
+    if not lines:
+        return False
+    report = folder/"swift-edits.json"
+    records = json.loads(report.read_text()) if report.exists() else []
+    count = len(records)
+    reader = folder / "swift-source-reader"
+    if not reader.exists():
+        reader = build(swift, folder, env)
+    for filename, locations in lines.items():
+        path = folder / filename
+        source = path.read_text()
+        raw = run([str(reader), "--split", ",".join(map(str,sorted(locations)))],
+                  folder, env, json.dumps(source)+"\n")
+        changes = json.loads(raw)
+        if changes:
+            after = rewrite(source, changes)
+            path.write_text(after)
+            records.append(dict(module="Host",file=filename,changes=changes,
+                                input=hashlib.sha256(source.encode()).hexdigest(),
+                                output=hashlib.sha256(after.encode()).hexdigest(),
+                                retry=True))
+    if len(records) == count:
+        return False
+    report.write_text(json.dumps(records,indent=2))
+    return True

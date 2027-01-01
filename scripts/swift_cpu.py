@@ -122,6 +122,7 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
             graphics_cpu.ROOT / (part + ".swift")
             for part in (
                 "GraphicsUI",
+                "AutoLayout",
                 "Transforms",
                 "Motion",
                 "Layers",
@@ -138,6 +139,7 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
                 "Material",
             )
         )
+        framework_files["SwiftUI"] = [graphics_cpu.ROOT / "SwiftUI.swift"]
         framework_files["QuartzCore"] = [graphics_cpu.ROOT / "QuartzCore.swift"]
         if (folder / "Objects.swift").exists():
             flags.extend(["-D", "ST_OBJC"])
@@ -175,9 +177,14 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
             )
             paths.append(path.name)
         if module == "AppHost":
-            compiler.run(
-                ["-module-name", module, *paths, "main.swift", *libs, "-o", "run-host"]
-            )
+            command = ["-module-name", module, *paths, "main.swift", *libs, "-o", "run-host"]
+            try:
+                compiler.run(command)
+            except ValueError as error:
+                import swift_sources
+                if not swift_sources.retry_host(swift, folder, env, [*paths, "main.swift"], str(error)):
+                    raise
+                compiler.run(command)
         else:
             compiler.library(module, paths, libs)
             libs.append("-l" + module)

@@ -433,6 +433,12 @@ open class UIView: UIResponder, STAssociated {
     }
     open var autoresizingMask:AutoresizingMask=[]
     open var translatesAutoresizingMaskIntoConstraints=true
+    var stConstraints = [NSLayoutConstraint]()
+    var stHugging: [Float] = [250,250]
+    var stResistance: [Float] = [750,750]
+    open var intrinsicContentSize: CGSize { CGSize(width:-1,height:-1) }
+    open func invalidateIntrinsicContentSize() { setNeedsLayout() }
+    public lazy var safeAreaLayoutGuide = UILayoutGuide(self)
     open var autoresizesSubviews=true
     public var window:UIWindow? { self as? UIWindow ?? superview?.window }
     public var accessibilityIgnoresInvertColors=false
@@ -486,10 +492,16 @@ open class UIView: UIResponder, STAssociated {
     private var displayGeneration = 0
     public func setNeedsDisplay() { displayGeneration &+= 1 }
     public func setNeedsDisplay(_ rect:CGRect) { setNeedsDisplay() }
-    func layoutIfNeeded() {
+    public func layoutIfNeeded() {
+        #if ST_GRAPHICS
+        stSolveConstraints(self)
+        #endif
+        stLayoutTree()
+    }
+    private func stLayoutTree() {
         stOwner?.layout()
         layoutSubviews()
-        for child in subviews { child.layoutIfNeeded() }
+        for child in subviews { child.stLayoutTree() }
     }
     func setNeedsLayout() {}
     func stNode() -> [String:Any] {
@@ -622,6 +634,9 @@ class UILabel: UIView {
         return stMeasure(text ?? "",font,size)
     }
     #if ST_GRAPHICS
+    override var intrinsicContentSize: CGSize {
+        sizeThatFits(CGSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude))
+    }
     var numberOfLines:Int=1
     var attributedText:NSAttributedString? { didSet { text=attributedText?.string; setNeedsDisplay() } }
     override func draw(_ rect:CGRect) {
@@ -652,6 +667,7 @@ class UIImageView: UIView {
     var tintColor: UIColor?
     #endif
     #if ST_GRAPHICS
+    override var intrinsicContentSize: CGSize { image?.size ?? super.intrinsicContentSize }
     var highlightedImage:UIImage?
     var isHighlighted=false
     var stDisplayImage:UIImage? { isHighlighted ? highlightedImage ?? image : image }
@@ -855,6 +871,12 @@ open class UIButton: UIControl {
     public convenience init() { self.init(frame:.zero) }
     private let title = UILabel()
     var titleLabel: UILabel? { title }
+    #if ST_GRAPHICS
+    open override var intrinsicContentSize: CGSize {
+        let size = title.intrinsicContentSize
+        return CGSize(width:size.width,height:size.height+12)
+    }
+    #endif
     public override init(frame: CGRect) {
         super.init(frame:frame)
         title.textAlignment = .center
@@ -949,7 +971,7 @@ open class UIScrollView: UIView {
 #endif
 
 // Lazily start one FreeType worker, reused across all layouts and time samples.
-private final class STMetrics {
+final class STMetrics {
     let process = Process()
     let input = Pipe(), output = Pipe()
     init() {
@@ -961,21 +983,24 @@ private final class STMetrics {
         try! process.run()
     }
     func measure(_ text: String, _ font: UIFont) -> CGSize {
-        var request = try! JSONSerialization.data(withJSONObject:[text,Double(font.pointSize),font.weight.rawValue])
+        let pair = query([text, Double(font.pointSize), font.weight.rawValue])
+        return CGSize(width:pair[0],height:pair[1])
+    }
+    func query(_ value: Any) -> [Double] {
+        var request = try! JSONSerialization.data(withJSONObject:value)
         request.append(10)
         input.fileHandleForWriting.write(request)
         var line = Data()
         while true {
-            let b = output.fileHandleForReading.readData(ofLength:1)
-            precondition(!b.isEmpty,"Text measurement worker stopped")
-            if b.first == 10 { break }
+            let b = output.fileHandleForReading.availableData
+            precondition(!b.isEmpty,"Text and layout worker stopped")
             line.append(b)
+            if b.last == 10 { break }
         }
-        let pair = try! JSONDecoder().decode([Double].self,from:line)
-        return CGSize(width:pair[0],height:pair[1])
+        return try! JSONDecoder().decode([Double].self,from:line)
     }
 }
-private let stMetrics = STMetrics()
+let stMetrics = STMetrics()
 private func stMeasure(_ text:String, _ font:UIFont, _ size:CGSize) -> CGSize {
     if text.isEmpty { return .zero }
     let natural = stMetrics.measure(text,font)

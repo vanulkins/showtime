@@ -27,6 +27,7 @@ FRAMEWORKS = frozenset(
         "Darwin",
         "CoreFoundation",
         "UIKit",
+        "SwiftUI",
         "AsyncDisplayKit",
         "CoreText",
         "CoreImage",

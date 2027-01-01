@@ -19,7 +19,12 @@ def main():
         return font
 
     for line in sys.stdin:
-        text, points, weight = json.loads(line)
+        request = json.loads(line)
+        if isinstance(request, dict):
+            from swift_layout import solve
+            print(json.dumps(solve(tuple(map(tuple,request["views"])),tuple(map(tuple,request["rules"])))),flush=True)
+            continue
+        text, points, weight = request
         font = face(round(points * scale), weight)
         width = math.ceil(font.getlength(text)) / scale
         print(json.dumps([width, sum(font.getmetrics()) / scale]), flush=True)
