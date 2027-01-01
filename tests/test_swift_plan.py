@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -289,6 +290,50 @@ public final class Tile: UIView {
         field = layout["frames"]["after"]["children"][0]["children"][-1]
         self.assertEqual(field["text"], "A5")
         self.assertEqual(field["selection"], [2, 0])
+
+    @unittest.skipUnless(
+        shutil.which("swift")
+        or (Path.home() / ".local/opt/showtime-swift/bin/swift").exists(),
+        "optional Swift toolchain",
+    )
+    def test_focus_retains_external_conformance_extension(self):
+        self.put(
+            "Package.swift",
+            """import PackageDescription
+let package=Package(name:"App",
+    products:[.library(name:"App",targets:["Shell"])],
+    targets:[
+        .target(name:"Core"),
+        .target(name:"Shell",dependencies:[.target(name:"Core")],path:"UI")
+    ])
+""",
+        )
+        self.put(
+            "Sources/Core/Tile.swift",
+            """public final class Tile {
+    public init() {}
+}
+""",
+        )
+        self.put(
+            "UI/Screen.swift",
+            """import Core
+public protocol Renderable {}
+extension Tile: Renderable {}
+public func makeTile() -> Renderable {
+    return Tile()
+}
+""",
+        )
+        repo = self.repo()
+        spec = swift_plan.plan(repo, ["Shell"], inspect="none", focus=["Shell.makeTile"])
+        self.assertEqual(spec["resolution"]["unresolved"], [])
+        self.assertIn("UI/Screen.swift", spec["slices"])
+        source = (self.root / "UI/Screen.swift").read_text()
+        start = source.index("extension Tile: Renderable")
+        end = start + len("extension Tile: Renderable {}")
+        kept = spec["slices"]["UI/Screen.swift"]["keep"]
+        self.assertTrue(any(a <= start and end <= b for a, b in kept), kept)
 
     def test_mount_is_gesture_only(self):
         spec = {"app": "Kit", "libraries": {"Kit": ["Screen.swift"]}, "graphics": True}

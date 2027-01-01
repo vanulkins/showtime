@@ -18,6 +18,7 @@ struct Declaration:Encodable {
     let fields:[String]
     let initializers:[[String]]
     let conformance:Bool
+    let conformances:[String]
     let privateToFile:Bool
 }
 struct ImportSite:Encodable {
@@ -313,6 +314,7 @@ private final class SourceVisitor:SyntaxVisitor {
                 continue
             }
             var isConformance=false
+            var conformances=[String]()
             var initializers=[[String]]()
             var names=[String]()
             if let x=value.as(ClassDeclSyntax.self) { names=[x.name.text] }
@@ -326,6 +328,9 @@ private final class SourceVisitor:SyntaxVisitor {
             else if let x=value.as(ExtensionDeclSyntax.self) {
                 names=[x.extendedType.trimmedDescription]
                 isConformance=x.inheritanceClause != nil
+                if let clause=x.inheritanceClause {
+                    conformances=Array(Set(clause.inheritedTypes.flatMap { identifiers($0.type) })).sorted()
+                }
                 for member in x.memberBlock.members {
                     if let initializer=member.decl.as(InitializerDeclSyntax.self) {
                         names.append("init")
@@ -351,7 +356,7 @@ private final class SourceVisitor:SyntaxVisitor {
             info.declarations.append(Declaration(names:names,kind:"\(value.kind)",
                 start:statement.position.utf8Offset,end:statement.endPosition.utf8Offset,references:identifiers(statement),
                 lookups:refs.names.subtracting(refs.locals).union(refs.outerNames).sorted(),fields:refs.members.sorted(),
-                initializers:initializers,conformance:isConformance,privateToFile:access))
+                initializers:initializers,conformance:isConformance,conformances:conformances,privateToFile:access))
         }
     }
 }

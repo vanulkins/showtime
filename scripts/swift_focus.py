@@ -242,8 +242,14 @@ class Unit:
                 if "." in receiver and receiver.split(".")[0] not in direct:
                     return False
                 exposes=members.intersection(entry["names"][1:])-{"init"}
-                if not exposes and not (entry["conformance"] and receiver in self.symbols):
-                    if not matches_initializer(receiver,entry.get("initializers",[]),members):
+                if not exposes:
+                    conforms=entry["conformance"] and (
+                        receiver in self.symbols
+                        or bool(set(entry.get("conformances",())) & direct)
+                    )
+                    if not conforms and not matches_initializer(
+                        receiver,entry.get("initializers",[]),members
+                    ):
                         return False
             if loc in self.serialization and not (
                 {"encode", "decode", "encodeIfPresent", "decodeIfPresent"} & members
