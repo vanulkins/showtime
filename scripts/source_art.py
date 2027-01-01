@@ -23,6 +23,16 @@ def dimensions(dims):
     return tuple(dims)
 
 
+def validate_svg(data):
+    """Accept self-contained SVG including a plain DOCTYPE, never entities or linked content."""
+    if len(data) > 4_000_000:
+        raise ValueError("Unsupported SVG document")
+    svg = data.decode()
+    if re.search(r'(?:href\s*=\s*["\'](?!#)|url\(\s*[^#]|<!ENTITY|<image\b)', svg, re.I):
+        raise ValueError("Use self-contained vector assets")
+    return svg
+
+
 def decode(data, suffix, size, frame=0, tint=None, *, pdf_mode="scaleAspectFit"):
     width, height = dimensions(size)
     if suffix == ".pdf":
@@ -42,9 +52,7 @@ def decode(data, suffix, size, frame=0, tint=None, *, pdf_mode="scaleAspectFit")
                 im = ImageOps.fit(im, size, method=Image.Resampling.LANCZOS)
     elif suffix == ".svg":
         from resvg_py import svg_to_bytes
-        svg = data.decode()
-        if re.search(r'(?:href\s*=\s*["\'](?!#)|url\(\s*[^#]|<!ENTITY|<image\b)', svg, re.I):
-            raise ValueError("Use self-contained vector assets")
+        svg = validate_svg(data)
         im = Image.open(BytesIO(svg_to_bytes(svg_string=svg, width=width, height=height))).convert("RGBA")
     elif suffix in (".tgs", ".json"):
         from rlottie_python import LottieAnimation

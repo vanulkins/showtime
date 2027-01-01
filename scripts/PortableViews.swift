@@ -54,6 +54,27 @@ public final class UIColor: Hashable {
     static let gray = UIColor(white: 0.5, alpha: 1)
 }
 
+open class UIPasteboard {
+    public static let general = UIPasteboard()
+    public private(set) var changeCount = 0
+    private var storedString: String?
+    public var string: String? {
+        get { storedString }
+        set {
+            if storedString != newValue {
+                storedString = newValue
+                changeCount += 1
+            }
+        }
+    }
+    public var strings: [String]? {
+        get { storedString.map { [$0] } }
+        set { string = newValue?.first }
+    }
+    public var hasStrings: Bool { !(storedString ?? "").isEmpty }
+    public func setString(_ value: String) { string = value }
+    public func setStrings(_ values: [String]) { string = values.first }
+}
 public class UIScreen {
     public static let main = UIScreen()
     private let env = ProcessInfo.processInfo.environment
@@ -412,6 +433,7 @@ open class UIView: UIResponder, STAssociated {
         child.didMoveToSuperview()
         #if ST_GRAPHICS
         child.stOwner?.stHierarchy(true)
+        child.stSafeAreaDidChange()
         #endif
     }
     func addSubview(_ child: UIView) {
@@ -450,8 +472,59 @@ open class UIView: UIResponder, STAssociated {
     public var stReservedRegions=[UIReservedRegion]()
     public internal(set) var interactions=[UIInteraction]()
     open var tintColor:UIColor!
-    public var traitCollection:UITraitCollection { UITraitCollection.current }
-    public var safeAreaInsets:UIEdgeInsets = .zero
+    open var traitCollection:UITraitCollection { superview?.traitCollection ?? UITraitCollection.current }
+    weak var stOwnerController:UIViewController?
+    private var stSafeAreaOverride:UIEdgeInsets?
+    private var stAdditionalSafeAreaInsets:UIEdgeInsets = .zero
+    private var stLastSafeAreaInsets:UIEdgeInsets = .zero
+    public var safeAreaInsets:UIEdgeInsets {
+        get {
+            var insets:UIEdgeInsets
+            if let override = stSafeAreaOverride {
+                insets = override
+            } else if let superview {
+                let parent = superview.safeAreaInsets
+                let bounds = superview.bounds
+                let frame = self.frame
+                func overlap(_ parentInset:CGFloat,_ distance:CGFloat,_ length:CGFloat)->CGFloat {
+                    max(0,min(length,parentInset-distance))
+                }
+                insets = UIEdgeInsets(
+                    top: overlap(parent.top, frame.minY - bounds.minY, frame.height),
+                    left: overlap(parent.left, frame.minX - bounds.minX, frame.width),
+                    bottom: overlap(parent.bottom, bounds.maxY - frame.maxY, frame.height),
+                    right: overlap(parent.right, bounds.maxX - frame.maxX, frame.width))
+            } else {
+                insets = .zero
+            }
+            insets.top += stAdditionalSafeAreaInsets.top
+            insets.left += stAdditionalSafeAreaInsets.left
+            insets.bottom += stAdditionalSafeAreaInsets.bottom
+            insets.right += stAdditionalSafeAreaInsets.right
+            return insets
+        }
+        set {
+            stSafeAreaOverride = newValue
+            stSafeAreaDidChange()
+        }
+    }
+    open func safeAreaInsetsDidChange() {}
+    func stSafeAreaDidChange() {
+        stUpdateSafeArea()
+        setNeedsLayout()
+    }
+    func stUpdateSafeArea() {
+        let current = safeAreaInsets
+        if current != stLastSafeAreaInsets {
+            stLastSafeAreaInsets = current
+            safeAreaInsetsDidChange()
+        }
+        stOwnerController?.stUpdateSafeAreaInsets(current)
+        for child in subviews { child.stUpdateSafeArea() }
+    }
+    func stSetAdditionalSafeAreaInsets(_ insets:UIEdgeInsets) {
+        stAdditionalSafeAreaInsets = insets
+    }
     public var overrideUserInterfaceStyle:UIUserInterfaceStyle = .unspecified
     public var cornerConfiguration:UICornerConfiguration? { didSet { setNeedsDisplay() } }
     public var layoutMargins:UIEdgeInsets = .zero

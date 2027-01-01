@@ -337,12 +337,29 @@ public final class UITraitCollection {
     public var displayGamut: UIDisplayGamut = .SRGB
     public var displayScale: CGFloat { UIScreen.main.scale }
     public var userInterfaceStyle: UIUserInterfaceStyle
+    private var stHorizontalSizeClass: UIUserInterfaceSizeClass?
+    private var stVerticalSizeClass: UIUserInterfaceSizeClass?
     public var userInterfaceIdiom: UIUserInterfaceIdiom { UIScreen.main.bounds.width >= 768 ? .pad : .phone }
-    public var horizontalSizeClass: UIUserInterfaceSizeClass { UIScreen.main.bounds.width >= 600 ? .regular : .compact }
-    public var verticalSizeClass: UIUserInterfaceSizeClass { UIScreen.main.bounds.height >= 480 ? .regular : .compact }
+    public var horizontalSizeClass: UIUserInterfaceSizeClass {
+        stHorizontalSizeClass ?? (UIScreen.main.bounds.width >= 600 ? .regular : .compact)
+    }
+    public var verticalSizeClass: UIUserInterfaceSizeClass {
+        stVerticalSizeClass ?? (UIScreen.main.bounds.height >= 480 ? .regular : .compact)
+    }
     public init(userInterfaceStyle: UIUserInterfaceStyle = .unspecified) {
         if userInterfaceStyle != .unspecified { self.userInterfaceStyle = userInterfaceStyle }
         else { self.userInterfaceStyle = ProcessInfo.processInfo.environment["ST_APPEARANCE"] == "dark" ? .dark : .light }
+    }
+    init(size: CGSize, userInterfaceStyle: UIUserInterfaceStyle) {
+        self.userInterfaceStyle = userInterfaceStyle
+        self.stHorizontalSizeClass = size.width >= 600 ? .regular : .compact
+        self.stVerticalSizeClass = size.height >= 480 ? .regular : .compact
+    }
+    func stMatches(_ other: UITraitCollection) -> Bool {
+        userInterfaceStyle == other.userInterfaceStyle
+            && horizontalSizeClass == other.horizontalSizeClass
+            && verticalSizeClass == other.verticalSizeClass
+            && userInterfaceIdiom == other.userInterfaceIdiom
     }
 }
 public extension UIScreen { var traitCollection: UITraitCollection { .current } }

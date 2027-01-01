@@ -15,6 +15,13 @@ public struct CGAffineTransform: Equatable {
         return Self(a:d/v,b:-b/v,c:-c/v,d:a/v,tx:(c*ty-d*tx)/v,ty:(b*tx-a*ty)/v)
     }
 }
+public struct CGVector: Equatable {
+    public var dx: CGFloat
+    public var dy: CGFloat
+    public init(dx: CGFloat, dy: CGFloat) { self.dx=dx; self.dy=dy }
+    public init() { self.init(dx:0,dy:0) }
+    public static let zero = CGVector(dx:0,dy:0)
+}
 extension CGPoint {
     public func applying(_ t: CGAffineTransform) -> Self {
         Self(x:t.a*x+t.c*y+t.tx,y:t.b*x+t.d*y+t.ty)

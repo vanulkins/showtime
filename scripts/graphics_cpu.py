@@ -134,9 +134,8 @@ def prepare_assets(repo, spec, folder, used, scale):
         elif suffix == ".svg":
             from xml.etree import ElementTree
 
-            if len(data) > 4_000_000 or b"<!DOCTYPE" in data:
-                raise ValueError("Unsupported SVG document")
-            root = ElementTree.fromstring(data)
+            svg = source_art.validate_svg(data)
+            root = ElementTree.fromstring(svg)
             box = re.split("[, ]+", root.get("viewBox", "").strip())
             dims = (root.get("width"), root.get("height"))
             if not all(dims) and len(box) == 4:
