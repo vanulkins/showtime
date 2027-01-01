@@ -141,6 +141,8 @@ def ring_tiles(index, events, sequence, first, width, track):
 
 
 def _thumb(image):
+    if isinstance(image, np.ndarray):
+        return image.astype(np.float32, copy=False)
     return np.asarray(image.convert("L").resize((240, 240), Image.Resampling.BILINEAR), dtype=np.float32)
 
 

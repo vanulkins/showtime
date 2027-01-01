@@ -99,7 +99,7 @@ class CameraStageTests(unittest.TestCase):
 
     def test_loop_seam_reports_duplicate_and_jump(self):
         def image(value):
-            return Image.fromarray(np.full((240, 240), value, dtype=np.uint8), "L").convert("RGB")
+            return Image.fromarray(np.full((240, 240), value, dtype=np.uint8)).convert("RGB")
         passed = loop_seam_report(image(0), image(1), image(1), True)
         self.assertTrue(passed["passed"])
         duplicate = loop_seam_report(image(0), image(1), image(0), True)
@@ -108,6 +108,9 @@ class CameraStageTests(unittest.TestCase):
         jump = loop_seam_report(image(0), image(1), image(50), True)
         self.assertFalse(jump["passed"])
         self.assertIn("jumps", jump["failures"][0])
+        # Renderer stores thumbnails as arrays; accept both forms.
+        arrays = [np.full((8, 8), value, dtype=np.float32) for value in (0, 1, 1)]
+        self.assertTrue(loop_seam_report(*arrays, True)["passed"])
 
 
 class CameraPlanValidationTests(unittest.TestCase):
