@@ -98,6 +98,33 @@ class CameraStageTests(unittest.TestCase):
         # The device bezel stays opaque at the left edge of the zoomed screen.
         self.assertEqual(zoomed.getpixel((32, 50)), (255, 255, 255))
 
+    def test_streaming_renderer_reuses_buffer_without_changing_frame(self):
+        canvas = (200, 200)
+        background = Image.new("RGB", canvas, (20, 20, 20))
+        device = Image.new("RGBA", (100, 180), (0, 0, 0, 0))
+        ImageDraw.Draw(device).rounded_rectangle((0, 0, 99, 179), 10, fill=(255, 255, 255, 255))
+        ImageDraw.Draw(device).rounded_rectangle((10, 10, 89, 169), 6, fill=(0, 0, 0, 0))
+        screen = Image.new("RGB", (80, 160), (0, 200, 0))
+        ImageDraw.Draw(screen).rectangle((0, 0, 79, 39), fill=(0, 0, 255))
+        config = {"canvas": {"width": 200, "height": 200}, "layout": "full",
+                  "device": {"source": "unused", "source_size": [100, 180], "width": 100,
+                             "left": 50, "top": 10, "screen_insets": [10, 10, 10, 10],
+                             "screen_radius_fraction": [0.1, 0.1]}}
+        keys = [{"frame": 0, "focus": [20, 40], "zoom": 1.0, "curve": "linear"},
+                {"frame": 10, "focus": [20, 60], "zoom": 1.5}]
+        track = CameraTrack(keys, 20, [40, 80], BASE, 3)
+        cached = StageRenderer(config, background, device, track, canvas)
+        cached.base_geometry = {"screen": BASE["screen"], "device": BASE["device"],
+                                "radius": BASE["radius"]}
+        streamed = StageRenderer(config, background, device, track, canvas, cache=False)
+        streamed.base_geometry = {"screen": BASE["screen"], "device": BASE["device"],
+                                  "radius": BASE["radius"]}
+        for frame in (0, 10, 0):
+            a = cached.render(screen, frame).tobytes()
+            image = streamed.render(screen, frame)
+            self.assertEqual(a, image.tobytes())
+            self.assertIs(image, streamed._buffer)
+
     def test_loop_seam_reports_duplicate_and_jump(self):
         def image(value):
             return Image.fromarray(np.full((240, 240), value, dtype=np.uint8)).convert("RGB")

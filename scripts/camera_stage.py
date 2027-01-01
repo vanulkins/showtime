@@ -68,23 +68,35 @@ def _place(image, box, canvas):
 class StageRenderer:
     """Compose one 1920 stage frame for a camera pose from high-resolution layers."""
 
-    def __init__(self, config, background, device_image, track, canvas=None):
+    def __init__(self, config, background, device_image, track, canvas=None, cache=True):
         self.config = config
         self.canvas = tuple(canvas or (config["canvas"]["width"], config["canvas"]["height"]))
         self.background = background.convert("RGB")
         self.device_image = device_image.convert("RGBA")
         self.track = track
         self.base_geometry = stage.geometry(config)
+        self.cache = cache
         self._cache_key = None
         self._cache = None
+        self._buffer = None
+
+    def pose_key(self, frame):
+        return (tuple(self.track.screen_box(frame)), tuple(self.track.device_box(frame)))
 
     def render(self, screen_image, frame):
         screen_box = tuple(self.track.screen_box(frame))
         device_box = tuple(self.track.device_box(frame))
         key = (screen_box, device_box)
-        if key == self._cache_key and self._cache is not None:
+        if self.cache and key == self._cache_key and self._cache is not None:
             return self._cache
-        canvas = self.background.copy()
+        if self.cache:
+            canvas = self.background.copy()
+        else:
+            if self._buffer is None:
+                self._buffer = self.background.copy()
+            else:
+                self._buffer.paste(self.background, (0, 0))
+            canvas = self._buffer
         device_part, device_area = _place(self.device_image, device_box, self.canvas)
         if device_part is not None:
             canvas.paste(device_part, (device_area[0], device_area[1]), device_part)
@@ -118,7 +130,8 @@ class StageRenderer:
             canvas.paste(screen_part, (screen_area[0], screen_area[1]), mask)
             del mask
         del device_part
-        self._cache_key, self._cache = key, canvas
+        if self.cache:
+            self._cache_key, self._cache = key, canvas
         return canvas
 
 
@@ -215,7 +228,7 @@ def render(plan_path, folder, out, config, scene, track, events_journal):
         background = mesh_background(config)
         with Image.open(config["device"]["source"]) as device:
             device_image = device.convert("RGBA")
-        renderer = StageRenderer(config, background, device_image, track, canvas)
+        renderer = StageRenderer(config, background, device_image, track, canvas, cache=False)
         tap = config["tap"]
         base_screen = stage.geometry(config)["screen"]
         sw, sh = base_screen[2:]
@@ -235,30 +248,42 @@ def render(plan_path, folder, out, config, scene, track, events_journal):
                   "-tune", "zerolatency", "-refs", "2", "-movflags", "+faststart", str(candidate)]
         previous_state = None
         screen_image = None
-        frame_cache_image = frame_cache = None
+        state_token = 0
+        last_key = None
+        last_bytes = None
         thumbs = {}
         total = plan["frames"]
         with subprocess.Popen(writer, stdin=subprocess.PIPE) as encoder:
             for index in range(total):
                 state = tuple(scene.state(index))
                 if state != previous_state:
+                    needed = {item[0] for item in state}
+                    for name in list(scene.cache):
+                        if name not in needed:
+                            old = scene.cache.pop(name)
+                            scene.bytes -= old.width * old.height * len(old.getbands())
                     screen_image = scene.draw(state)
                     previous_state = state
-                image = renderer.render(screen_image, index)
+                    state_token += 1
                 tiles = ring_tiles(index, event_report, tap_sequence, tap["start_number"], tap_width, track) if event_report else []
+                key = (state_token, renderer.pose_key(index))
                 if tiles:
+                    image = renderer.render(screen_image, index)
                     painted = image.copy()
                     server_stage.backdrop(painted, tiles, tap.get("backdrop_sigma", 0),
                                           tap.get("native_opacity_peak", 128 / 255))
                     encoder.stdin.write(painted.tobytes())
                     if index in (0, 1, total - 1):
                         thumbs[index] = _thumb(painted)
+                    del painted
                 else:
-                    if image is not frame_cache_image:
-                        frame_cache, frame_cache_image = image.tobytes(), image
-                    encoder.stdin.write(frame_cache)
-                    if index in (0, 1, total - 1):
-                        thumbs[index] = _thumb(image)
+                    if key != last_key or last_bytes is None:
+                        image = renderer.render(screen_image, index)
+                        last_bytes = image.tobytes()
+                        last_key = key
+                        if index in (0, 1, total - 1):
+                            thumbs[index] = _thumb(image)
+                    encoder.stdin.write(last_bytes)
             encoder.stdin.close()
             if encoder.wait():
                 raise RuntimeError("Camera stage encoder failed")
