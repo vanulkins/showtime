@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,6 +11,22 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import swift_cpu
+
+
+def c_compiler():
+    for candidate in (shutil.which("cc"), shutil.which("clang")):
+        if candidate:
+            return candidate
+    local = (
+        Path(
+            os.environ.get(
+                "SHOWTIME_SWIFT_ROOT",
+                Path.home() / ".local/opt/showtime-swift/tool/usr",
+            )
+        )
+        / "bin/clang"
+    )
+    return str(local) if local.is_file() else None
 from layers import Scene
 from ui_fidelity import check_ui
 
@@ -300,3 +317,68 @@ stSample("start", root)
             swift_cpu.render(repo, spec, root / "run", host, modules)
             output = json.loads((root / "run/ui-sources/layout.json").read_text())
             self.assertIn("start", output["frames"])
+
+    @unittest.skipUnless(
+        sys.platform == "linux" and c_compiler() and shutil.which("ar"),
+        "requires Linux Swift and a C archiver",
+    )
+    def test_static_library_host_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            url = "https://example.org/ui"
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(root), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            git("remote", "add", "origin", url)
+            (root / "Marker.swift").write_text("import UIKit\n")
+            git("add", "Marker.swift")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "Marker",
+            )
+            (root / "fixture.c").write_text(
+                "int st_static_fixture_value(void) { return 42; }\n"
+            )
+            obj = root / "fixture.o"
+            archive = root / "libfixture.a"
+            subprocess.check_call(
+                [c_compiler(), "-c", str(root / "fixture.c"), "-o", str(obj)]
+            )
+            subprocess.check_call(["ar", "rcs", str(archive), str(obj)])
+            host = root / "Host.swift"
+            host.write_text("""
+@_silgen_name("st_static_fixture_value")
+func st_static_fixture_value() -> Int32
+let root = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+root.backgroundColor = .white
+let box = UIView(frame: CGRect(x: 1, y: 1, width: 8, height: 8))
+box.backgroundColor = st_static_fixture_value() == 42 ? .red : .blue
+root.addSubview(box)
+stSample("linked", root)
+""")
+            spec = dict(
+                app="Static",
+                repository=url,
+                viewport=[10, 10],
+                scale=1,
+                sources=[],
+                lowerControls=True,
+                staticLibraries=[
+                    {"name": "fixture", "archive": str(archive), "includes": []}
+                ],
+            )
+            repo = swift_cpu.Checkout(root, url, git("rev-parse", "HEAD"))
+            swift_cpu.render(repo, spec, root / "run", host, True)
+            output = json.loads((root / "run/ui-sources/layout.json").read_text())
+            self.assertIn("linked", output["frames"])
+            with Image.open(root / "run/ui-sources/linked.png") as im:
+                self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))

@@ -98,7 +98,7 @@ def lower_controls(program):
     )
 
 
-def compile_modules(swift, folder, env, inputs, lower, graphics=False):
+def compile_modules(swift, folder, env, inputs, lower, graphics=False, static_libraries=()):
     """Build compatibility libraries and link unmerged project files on Linux."""
     if sys.platform != "linux":
         raise ValueError("The module linker requires Linux")
@@ -179,7 +179,9 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
             )
             paths.append(path.name)
         if module == "AppHost":
-            command = ["-module-name", module, *paths, "main.swift", *libs, "-o", "run-host"]
+            command = ["-module-name", module, *paths, "main.swift", *libs,
+                       *[library["path"] for library in static_libraries],
+                       "-o", "run-host"]
             try:
                 compiler.run(command)
             except ValueError as error:
@@ -208,6 +210,7 @@ def execute(
     viewport=None,
     graphics=False,
     appearance="light",
+    static_libraries=(),
 ):
     if not (folder / "metrics.json").exists():
         save_json(
@@ -239,6 +242,7 @@ def execute(
                 program,
                 *[s for items in module_inputs.values() for s in items],
             ],
+            static_libraries=static_libraries,
         )
         if extra.keys() & module_inputs.keys():
             raise ValueError("Choose distinct Swift and Objective-C module names")
@@ -267,7 +271,9 @@ def execute(
     command = (
         [swift, str(script)]
         if module_inputs is None
-        else compile_modules(swift, folder, env, module_inputs, lower, graphics)
+        else compile_modules(
+            swift, folder, env, module_inputs, lower, graphics, static_libraries
+        )
     )
     command = swift_bundle.mount(folder, command)
     result = subprocess.run(
@@ -672,7 +678,12 @@ def harness(repo, spec, driver, modules=False):
         driver.read_text(),
     )
     if not hashes and not (
-        modules and (spec.get("libraries") or spec.get("objectiveC"))
+        modules
+        and (
+            spec.get("libraries")
+            or spec.get("objectiveC")
+            or spec.get("staticLibraries")
+        )
     ):
         raise ValueError("Select code from the pinned checkout")
     return source + "\n" + body, hashes, fragments
@@ -710,7 +721,10 @@ def render(repo, spec, out, host=None, modules=False):
         raise ValueError("Use integer dimensions up to 6 MP")
     metadata = {}
     if (
-        spec.get("libraries") or spec.get("objectiveC") or spec.get("graphics")
+        spec.get("libraries")
+        or spec.get("objectiveC")
+        or spec.get("graphics")
+        or spec.get("staticLibraries")
     ) and not (modules and host):
         raise ValueError("Project libraries require --host and --modules")
     if host:
@@ -844,6 +858,13 @@ def render(repo, spec, out, host=None, modules=False):
                         BRIDGE.with_name("swift_images.py")
                     )
                     used["fallback:Inter"] = sha256(source_art.FONT)
+            static_libraries = []
+            if spec.get("staticLibraries"):
+                import objc_cpu
+
+                static_libraries = objc_cpu.prepare_static_libraries(
+                    repo, spec, folder, hashes
+                )
             samples = execute(
                 program + emit("stSamples"),
                 folder,
@@ -855,6 +876,7 @@ def render(repo, spec, out, host=None, modules=False):
                 native=(repo, spec, hashes) if spec.get("objectiveC") else None,
                 graphics=graphics,
                 appearance=spec.get("appearance", "light"),
+                static_libraries=static_libraries,
             )
             if spec.get("objectiveC"):
                 import objc_cpu

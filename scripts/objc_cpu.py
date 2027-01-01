@@ -1,5 +1,6 @@
 """Compile selected Objective-C files on Linux and expose a narrow C ABI to Swift."""
 
+import hashlib
 import json
 import os
 import re
@@ -56,6 +57,80 @@ def compatibility_header(folder):
     path = folder / "STObjCCompatibility.h"
     path.write_text(COMPATIBILITY_HEADER)
     return ["-include", str(path)]
+
+
+STATIC_LIBRARY_FIELDS = {"name", "archive", "includes"}
+
+
+def prepare_static_libraries(repo, spec, folder, hashes):
+    """Stage prebuilt .a archives and validate their include directories."""
+    raw = spec.get("staticLibraries")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("staticLibraries must be a list")
+    prepared = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise ValueError("Each staticLibraries entry must be an object")
+        unknown = sorted(set(item) - STATIC_LIBRARY_FIELDS)
+        if unknown:
+            raise ValueError(
+                "Unknown staticLibraries fields: " + ", ".join(unknown)
+            )
+        name = item.get("name", "static-" + str(index))
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.+-]+", name):
+            raise ValueError(f"Invalid static library name: {name!r}")
+        value = item.get("archive")
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"{name}: expected archive path")
+        archive = Path(value)
+        if archive.is_absolute():
+            if archive.suffix != ".a" or not archive.is_file():
+                raise ValueError(f"{name}: expected an existing .a archive: {archive}")
+            archive = archive.resolve()
+        else:
+            if ".." in PurePosixPath(value).parts:
+                raise ValueError(f"{name}: archive path must stay inside the checkout")
+            import source_art
+
+            try:
+                data = source_art.blob(repo, value)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise ValueError(f"{name}: cannot read archive {value}") from exc
+            target = folder / "static-libraries" / f"{index}-{Path(value).name}"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            archive = target.resolve()
+        data = archive.read_bytes()
+        if not data.startswith(b"!<arch>\n"):
+            raise ValueError(f"{name}: not an ar static library: {archive}")
+        hashes[f"staticLibrary:{name}:{archive.name}"] = hashlib.sha256(data).hexdigest()
+        includes = item.get("includes", [])
+        if not isinstance(includes, list) or not all(
+            isinstance(path, str) and path for path in includes
+        ):
+            raise ValueError(f"{name}: expected includes as directory paths")
+        include_dirs = []
+        for value in includes:
+            directory = Path(value)
+            if not directory.is_absolute():
+                if ".." in PurePosixPath(value).parts:
+                    raise ValueError(
+                        f"{name}: include path must stay inside the checkout"
+                    )
+                directory = repo.root / value
+            if not directory.is_dir():
+                raise ValueError(f"{name}: include directory not found: {value}")
+            include_dirs.append(str(directory.resolve()))
+        prepared.append(
+            {
+                "name": name,
+                "path": str(archive),
+                "includes": list(dict.fromkeys(include_dirs)),
+            }
+        )
+    return prepared
 
 
 def wrappers(module, exports):
@@ -142,7 +217,7 @@ extension UIImage {{
     return result
 
 
-def build(repo, modules, folder, hashes, env, consumers=None):
+def build(repo, modules, folder, hashes, env, consumers=None, static_libraries=()):
     prefix = Path(
         os.environ.get(
             "SHOWTIME_OBJC_PREFIX", Path.home() / ".local/opt/showtime-objc-v1"
@@ -192,6 +267,9 @@ def build(repo, modules, folder, hashes, env, consumers=None):
         "-shared",
         *compat,
     ]
+    for library in static_libraries:
+        for include in library["includes"]:
+            cmd.append("-I" + include)
     if gcc.is_dir():
         cmd.append("--gcc-toolchain=" + str(gcc))
     c_files = [str(ROOT / "Bridge.m")]
@@ -350,6 +428,7 @@ def build(repo, modules, folder, hashes, env, consumers=None):
         [
             *c_files,
             "exports.m",
+            *[library["path"] for library in static_libraries],
             "-L" + str(prefix / "lib"),
             "-L" + str(lib),
             "-Wl,-z,defs",

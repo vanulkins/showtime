@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,22 @@ import swift_cpu
 PREFIX = Path(
     os.environ.get("SHOWTIME_OBJC_PREFIX", Path.home() / ".local/opt/showtime-objc-v1")
 )
+
+
+def c_compiler():
+    for candidate in (shutil.which("cc"), shutil.which("clang")):
+        if candidate:
+            return candidate
+    local = (
+        Path(
+            os.environ.get(
+                "SHOWTIME_SWIFT_ROOT",
+                Path.home() / ".local/opt/showtime-swift/tool/usr",
+            )
+        )
+        / "bin/clang"
+    )
+    return str(local) if local.is_file() else None
 
 CONTROL = """
 #import <AsyncDisplayKit/ASDisplayNode.h>
@@ -183,3 +200,98 @@ typedef NS_CLOSED_ENUM(uint8_t, TLFieldKind) {
             report = json.loads((folder / "objc-exports.json").read_text())
             self.assertIn("Fields", report)
             self.assertEqual(hashes["TLField.h"], repo.blobs["TLField.h"][0])
+
+    @unittest.skipUnless(
+        sys.platform == "linux"
+        and (PREFIX / "include/Foundation/Foundation.h").exists()
+        and c_compiler()
+        and shutil.which("ar"),
+        "requires GNUstep with libobjc2 and a C archiver",
+    )
+    def test_prebuilt_static_library(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(path), *args], text=True
+                ).strip()
+
+            (path / "fixture.c").write_text(
+                "int st_static_probe_value(void) { return 42; }\n"
+            )
+            (path / "static_fixture.h").write_text(
+                "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
+                "int st_static_probe_value(void);\n"
+                "#ifdef __cplusplus\n}\n#endif\n"
+            )
+            obj = path / "fixture.o"
+            archive = path / "libfixture.a"
+            subprocess.check_call(
+                [c_compiler(), "-c", str(path / "fixture.c"), "-o", str(obj)]
+            )
+            subprocess.check_call(["ar", "rcs", str(archive), str(obj)])
+            git("init", "-q")
+            url = "https://example.org/static-probe"
+            git("remote", "add", "origin", url)
+            (path / "StaticProbe.h").write_text("""#import <Foundation/Foundation.h>
+@interface StaticProbe : NSObject
+@property (nonatomic, readonly) int value;
+@end
+""")
+            (path / "StaticProbe.mm").write_text("""#import "StaticProbe.h"
+#include "static_fixture.h"
+@implementation StaticProbe
+- (int)value { return st_static_probe_value(); }
+@end
+""")
+            git("add", "StaticProbe.h", "StaticProbe.mm")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.org",
+                "commit",
+                "-qm",
+                "Probe",
+            )
+            repo = swift_cpu.Checkout(path, url, git("rev-parse", "HEAD"))
+            host = path / "host.swift"
+            host.write_text("""
+import Probe
+let object = STObject("StaticProbe")
+let value = try object.get("value") as! Int
+let root = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+root.backgroundColor = .white
+let box = UIView(frame: CGRect(x: 1, y: 1, width: 8, height: 8))
+box.backgroundColor = value == 42 ? .red : .blue
+root.addSubview(box)
+stSample("linked", root)
+""")
+            spec = {
+                "app": "StaticProbe",
+                "repository": url,
+                "viewport": [10, 10],
+                "scale": 1,
+                "sources": [],
+                "objectiveC": {
+                    "Probe": {
+                        "files": ["StaticProbe.h", "StaticProbe.mm"],
+                        "imports": ["StaticProbe.h"],
+                        "include": ["."],
+                        "autoExport": True,
+                    }
+                },
+                "staticLibraries": [
+                    {
+                        "name": "fixture",
+                        "archive": str(archive),
+                        "includes": [str(path)],
+                    }
+                ],
+            }
+            swift_cpu.render(repo, spec, path / "run", host, True)
+            output = json.loads((path / "run/ui-sources/layout.json").read_text())
+            self.assertIn("linked", output["frames"])
+            with Image.open(path / "run/ui-sources/linked.png") as im:
+                self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))
