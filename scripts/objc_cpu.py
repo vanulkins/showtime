@@ -361,7 +361,9 @@ def build(repo, modules, folder, hashes, env, consumers=None, static_libraries=(
             public.append(h)
             impl.append(m)
             swift_modules[name][0] += "\n" + s
-            h, m, s, reported, unsupported = objc_members.generate(name, declarations)
+            h, m, s, reported, unsupported = objc_members.generate(
+                name, declarations, references
+            )
             reports[name].update(members=reported, unboundMembers=unsupported)
             public.append(h)
             impl.append(m)

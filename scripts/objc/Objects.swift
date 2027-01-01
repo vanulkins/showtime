@@ -50,3 +50,58 @@ open class STObject:NSObject {
 func stSample(_ name: String, _ object: STObject) throws {
     stSamples.append(["name":name, "tree":try object.snapshot()])
 }
+
+public func stWithData<T>(_ data: Data?, _ body: (UnsafeRawPointer?, UInt) -> T) -> T {
+    guard let data else { return body(nil, 0) }
+    return data.withUnsafeBytes { raw in
+        body(raw.baseAddress, UInt(raw.count))
+    }
+}
+
+private func stJSONValue(_ value: Any) -> Any? {
+    if let v = value as? String { return v }
+    if let v = value as? Bool { return v }
+    if let v = value as? Int { return v }
+    if let v = value as? Int8 { return Int(v) }
+    if let v = value as? Int16 { return Int(v) }
+    if let v = value as? Int32 { return Int(v) }
+    if let v = value as? Int64 { return Int(v) }
+    if let v = value as? UInt8 { return Int(v) }
+    if let v = value as? UInt16 { return Int(v) }
+    if let v = value as? UInt32 { return Int(v) }
+    if let v = value as? UInt64 { return v <= UInt64(Int.max) ? Int(v) : String(v) }
+    if let v = value as? UInt { return v <= UInt(Int.max) ? Int(v) : String(v) }
+    if let v = value as? Float { return Double(v) }
+    if let v = value as? Double { return v }
+    if let v = value as? [Any] {
+        var result: [Any] = []
+        for item in v {
+            guard let normalized = stJSONValue(item) else { return nil }
+            result.append(normalized)
+        }
+        return result
+    }
+    if let v = value as? [AnyHashable: Any] {
+        var result: [String: Any] = [:]
+        for (key, item) in v {
+            guard let raw = stJSONValue(key.base), let name = raw as? String,
+                  let normalized = stJSONValue(item) else { return nil }
+            result[name] = normalized
+        }
+        return result
+    }
+    return nil
+}
+
+public func stDictionaryJSON(_ value: [AnyHashable: Any]?) -> String {
+    guard let value else { return "" }
+    var pairs: [[Any]] = []
+    for (key, item) in value {
+        guard let name = stJSONValue(key.base), let normalized = stJSONValue(item) else {
+            preconditionFailure("Unsupported NSDictionary value")
+        }
+        pairs.append([name, normalized])
+    }
+    let data = try! JSONSerialization.data(withJSONObject: pairs, options: [])
+    return String(decoding: data, as: UTF8.self)
+}

@@ -295,3 +295,145 @@ stSample("linked", root)
             self.assertIn("linked", output["frames"])
             with Image.open(path / "run/ui-sources/linked.png") as im:
                 self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))
+
+    @unittest.skipUnless(
+        sys.platform == "linux"
+        and (PREFIX / "include/Foundation/Foundation.h").exists(),
+        "requires GNUstep with libobjc2",
+    )
+    def test_typed_class_enum_and_container_args(self):
+        header = """#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+typedef NS_ENUM(int32_t, TypedProbeMode) {
+    TypedProbeModeFirst = 1,
+    TypedProbeModeSecond = 2
+};
+@interface TypedProbe : NSObject
+@property (nonatomic, readonly) int32_t frameCount;
+@property (nonatomic, readonly) int32_t frameRate;
+@property (nonatomic, readonly) double duration;
+@property (nonatomic, readonly) CGSize dimensions;
+- (instancetype _Nullable)initWithData:(NSData * _Nonnull)data
+                                  mode:(TypedProbeMode)mode
+                               options:(NSDictionary * _Nullable)options;
+- (void)renderFrameWithIndex:(int32_t)index
+                        into:(uint8_t * _Nonnull)buffer
+                       width:(int32_t)width
+                      height:(int32_t)height
+                 bytesPerRow:(int32_t)bytesPerRow;
+@end
+"""
+        source = """#import "TypedProbe.h"
+@implementation TypedProbe {
+    NSData *_data;
+    TypedProbeMode _mode;
+    NSDictionary *_options;
+}
+- (instancetype)initWithData:(NSData *)data mode:(TypedProbeMode)mode options:(NSDictionary *)options {
+    self = [super init];
+    if (self) {
+        _data = [data copy];
+        _mode = mode;
+        _options = [options copy];
+    }
+    return self;
+}
+- (int32_t)frameCount {
+    int32_t extra = 0;
+    if (_options != nil) {
+        extra += 100;
+        id key = _options.allKeys.firstObject;
+        id value = key ? _options[key] : nil;
+        if ([key isKindOfClass:[NSNumber class]] && [key unsignedIntValue] == 0xFFFF0000u
+            && [value isKindOfClass:[NSNumber class]] && [value unsignedIntValue] == 0xFF00FF00u) {
+            extra += 1000;
+        }
+    }
+    return (int32_t)_data.length + (_mode == TypedProbeModeSecond ? 10 : 0) + extra;
+}
+- (int32_t)frameRate { return _mode == TypedProbeModeSecond ? 2 : 1; }
+- (double)duration { return _mode == TypedProbeModeSecond ? 2.5 : 1.5; }
+- (CGSize)dimensions { return CGSizeMake(24.0, 48.0); }
+- (void)renderFrameWithIndex:(int32_t)index into:(uint8_t *)buffer width:(int32_t)width height:(int32_t)height bytesPerRow:(int32_t)bytesPerRow {
+    for (int32_t i = 0; i < width; i++) {
+        buffer[i] = (uint8_t)(index + i);
+    }
+}
+@end
+"""
+        host = """
+import Probe
+protocol ProbeLike: AnyObject {
+    var frameCount: Int32 { get }
+    var frameRate: Int32 { get }
+    var duration: Double { get }
+    var dimensions: CGSize { get }
+    func renderFrame(with index: Int32, into buffer: UnsafeMutablePointer<UInt8>, width: Int32, height: Int32, bytesPerRow: Int32)
+}
+extension TypedProbe: ProbeLike {}
+let data = Data([1, 2, 3, 4])
+let options: [AnyHashable: Any] = [AnyHashable(UInt32(0xFFFF0000)): UInt32(0xFF00FF00)]
+guard let probe = TypedProbe(data: data, mode: .second, options: options) else {
+    preconditionFailure("typed initializer returned nil")
+}
+precondition(probe.frameCount == 1114)
+precondition(probe.frameRate == 2)
+precondition(probe.duration == 2.5)
+precondition(probe.dimensions == CGSize(width: 24, height: 48))
+var buffer = [UInt8](repeating: 0, count: 4)
+probe.renderFrame(with: 3, into: &buffer, width: 4, height: 2, bytesPerRow: 4)
+precondition(buffer == [3, 4, 5, 6])
+let root = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+root.backgroundColor = .white
+let box = UIView(frame: CGRect(x: 1, y: 1, width: 8, height: 8))
+box.backgroundColor = buffer[0] == 3 ? .red : .blue
+root.addSubview(box)
+stSample("typed", root)
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(path), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            url = "https://example.org/typed-probe"
+            git("remote", "add", "origin", url)
+            (path / "TypedProbe.h").write_text(header)
+            (path / "TypedProbe.m").write_text(source)
+            git("add", "TypedProbe.h", "TypedProbe.m")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.org",
+                "commit",
+                "-qm",
+                "Probe",
+            )
+            repo = swift_cpu.Checkout(path, url, git("rev-parse", "HEAD"))
+            host_path = path / "host.swift"
+            host_path.write_text(host)
+            spec = {
+                "app": "TypedProbe",
+                "repository": url,
+                "viewport": [10, 10],
+                "scale": 1,
+                "graphics": True,
+                "sources": [],
+                "objectiveC": {
+                    "Probe": {
+                        "files": ["TypedProbe.h", "TypedProbe.m"],
+                        "imports": ["TypedProbe.h"],
+                        "include": ["."],
+                        "autoExport": True,
+                    }
+                },
+            }
+            swift_cpu.render(repo, spec, path / "run", host_path, True)
+            output = json.loads((path / "run/ui-sources/layout.json").read_text())
+            self.assertIn("typed", output["frames"])
+            with Image.open(path / "run/ui-sources/typed.png") as im:
+                self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))

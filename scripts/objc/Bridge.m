@@ -355,6 +355,19 @@ void *st_create(const char *className) {
     @autoreleasepool { return (__bridge_retained void *)[NSClassFromString(@(className)) new]; }
 }
 void st_release(void *handle) { @autoreleasepool { (void)(__bridge_transfer id)handle; } }
+void *st_json_dictionary(const char *json) {
+    if (!json || !json[0]) return NULL;
+    NSData *data=[NSData dataWithBytes:json length:strlen(json)];
+    id object=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![object isKindOfClass:[NSArray class]]) return NULL;
+    NSMutableDictionary *dictionary=[NSMutableDictionary dictionary];
+    for (NSArray *pair in (NSArray *)object) {
+        if ([pair isKindOfClass:[NSArray class]] && pair.count==2) {
+            dictionary[pair[0]]=pair[1];
+        }
+    }
+    return (__bridge_retained void *)dictionary;
+}
 int st_send(void *handle, const char *selector) {
     @autoreleasepool { return invoke((__bridge id)handle, NSSelectorFromString(@(selector)), nil); }
 }

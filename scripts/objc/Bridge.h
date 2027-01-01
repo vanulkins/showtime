@@ -1,4 +1,5 @@
 #pragma once
+#include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -31,6 +32,7 @@ char *st_get(void *handle, const char *key);
 char *st_tree(void *handle);
 int st_tap(void *handle, double x, double y);
 void st_free(char *result);
+void *st_json_dictionary(const char *json);
 #ifdef __cplusplus
 }
 #endif
