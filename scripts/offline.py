@@ -12,6 +12,7 @@ import tempfile
 
 import compose_pilot as stage
 from gesture_timing import gesture_frame_map
+from camera_track import CameraTrack
 from layers import Scene, finite
 from ui_fidelity import check_ui
 from media_io import save_json, sha256
@@ -55,6 +56,12 @@ def validate(plan, folder):
     screen = stage.geometry(config)["screen"]
     if abs((viewport[0]/viewport[1])/(screen[2]/screen[3])-1) > 0.015:
         raise ValueError("Viewport aspect ratio does not match phone")
+    camera = None
+    if "camera" in plan:
+        if "layers" not in plan:
+            raise ValueError("Camera track needs layered screens")
+        camera = CameraTrack(plan["camera"], n, viewport, stage.geometry(config),
+                             plan.get("scale", 3))
     if "video" in plan:
         source = folder / plan["video"]
         if not source.is_file():
@@ -97,10 +104,13 @@ def validate(plan, folder):
         if frame < 25 or frame-25+len(indices) > n:
             raise ValueError(f"Timeline cuts off the ring for {name}")
         events.append(tap)
-    scale = max(screen[2]/w, screen[3]/h)
-    scaled = (math.ceil(w*scale), math.ceil(h*scale))
-    offset = tuple((scaled[i]-screen[i+2])//2 for i in range(2))
-    stage.validate_visible_targets(events, viewport, scaled, offset, screen, (1920, 1920))
+    if camera is not None:
+        camera.validate_targets(plan["events"])
+    else:
+        scale = max(screen[2]/w, screen[3]/h)
+        scaled = (math.ceil(w*scale), math.ceil(h*scale))
+        offset = tuple((scaled[i]-screen[i+2])//2 for i in range(2))
+        stage.validate_visible_targets(events, viewport, scaled, offset, screen, (1920, 1920))
     return scene, config, {"events": events, "coordinate_space": dict(zip(("width","height"), viewport))}
 
 
@@ -128,6 +138,15 @@ def render(path, out):
     if out.exists():
         raise ValueError(f"Use a new take directory. Already exists: {out}")
     out.parent.mkdir(parents=True, exist_ok=True)
+    if "camera" in plan:
+        from camera_stage import render as render_camera
+        track = CameraTrack(plan["camera"], plan["frames"], plan["viewport"],
+                            stage.geometry(config), plan.get("scale", 3))
+        render_camera(path, path.parent, out, config, scene, track, journal["events"])
+        if sha256(path) != plan_hash or any(sha256(path.parent/k) != v
+                for group in (inputs, fidelity["inputs"]) for k, v in group.items()):
+            raise ValueError("Source changed during rendering")
+        return
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         tmp = Path(tmp)
         save_json(tmp/"profile.json", config)

@@ -67,6 +67,17 @@ For the two-screen example below, first [register the originals](app-ui.md#regis
 - Each layer has ordered `keys`. Each key is `[frame,x,y,width,height,opacity,cornerRadius,curve?]` in absolute frame numbers and viewport points. Positions use the top left. Hold the first and last poses outside their key span. A key's curve governs the interval that follows. Choose `smooth` for symmetric movement, `decelerate` for an inertial tail, `settle` for damped overshoot, `linear` for measured samples and `step` for an instantaneous switch at the next key. Opacity runs from 0 to 1.
 - `events` is required. Only `tap` (default) and `long_press` use the ring. Include an ID, contact `frame`, x and y. Holds include a positive integer `hold_frames` (up to 3600). Preserve the full 25-frame lead and release through contact + 15 for taps, plus hold_frames − 1 for holds. Optional `tint_rgb` is three integers. Use an empty list for a truly touch-free shot. A scroll is animated content, never a row of tap events.
 
+### Camera track
+
+Layered plans may add a `camera` list and `"loop"` options. A camera key is `{"frame", "focus":[x,y], "zoom", "curve"?}` in viewport points: the focus moves to the base screen centre and zoom (1 or more, interpolated in log space) scales the composed phone and screen. Supports `linear`, `step`, `smooth`, `decelerate` and `settle` like layer keys. Zoom is rejected when the requested screen rectangle needs more pixels than `viewport * scale`; render states at the required scale instead of enlarging a downscaled frame.
+
+Camera plans render directly into the 1920 stage from the high-resolution states; no full-size lossless RGB master is written. Tap rings keep their planned canvas diameter and follow the camera-mapped target. `render` writes per-frame `camera.json` and `geometry` poses (`screen:[x,y,w,h]` in master pixels) for reports and GIF camera checks. With `"loop": true` (or `{"max_jump_ratio": 4}`) the render compares frame N-1 -> frame 0 with frame 0 -> frame 1 and fails on a repeated last frame or a jump.
+
+```sh
+python scripts/offline.py check examples/camera-track/scene.json
+python scripts/offline.py render examples/camera-track/scene.json take-camera-01
+```
+
 ## Motion recipes
 
 - Start from about 72 settled frames for a simple control, 96 for a dense menu and 150 for a result. Extend to match reading needs. Include the anticipation of the next touch in this time. Delay the response a few frames after contact for a release-triggered action. Match recorded behavior when available.
