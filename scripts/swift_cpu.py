@@ -112,6 +112,8 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False):
         import graphics_cpu
 
         flags.extend(graphics_cpu.build(folder, env))
+        for name in graphics_cpu.SONAMES:
+            flags.extend(["-Xlinker", "-l:" + name])
         env["ST_IMAGE_IO"] = str(BRIDGE.with_name("swift_images.py").resolve())
         framework_files["CoreGraphics"].append(graphics_cpu.ROOT / "Canvas.swift")
         for name in ("CoreText", "UniformTypeIdentifiers", "ImageIO", "CoreImage"):

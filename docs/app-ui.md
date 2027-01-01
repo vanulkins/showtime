@@ -79,6 +79,10 @@ For supported storyboard controls use `["tap","selector:"]` with the exact selec
 
 The converter supports top-level Swift classes derived from common UIKit views, view controllers and display nodes. It follows local class inheritance. It translates a subset of Interface Builder XML to Swift, wires outlets before lifecycle callbacks and uses the project's actions. It uses saved frames at the document's own viewport. It does not solve live Auto Layout, decode arbitrary archives, navigate segues or implement all UIKit classes. XIB roots use init(frame:). Review fonts, system colors, appearance, localized strings and state configured by parent controllers. A standalone subtree cannot establish fidelity of its enclosing route. For unsupported initialization, continue with an app-owned factory or the normal source planner. Do not invent a replacement screen.
 
+#### SwiftUI subset
+
+The converter also mounts a top-level `View`. Its own Swift code evaluates supported declarative bodies: built-in views (`Text`, `Image`, `Color`, `LinearGradient`, stacks, `Spacer`), modifiers for fonts, colors, padding, frames, backgrounds, corner radius and masks, `Button`, `@State`, `@Binding`, and `if`/`else` view-builder branches. State follows each view's structural position in the body, so nested components keep their values when a parent body is evaluated again and sibling instances keep separate values. Leaving a branch discards its state. Other SwiftUI APIs and modifier semantics remain unsupported until a reviewed screen needs them; check `layout.json` and the captured images for every state.
+
 #### Source planning
 
 For a Swift repository start with the source file that owns the requested state. Generate a plan before writing a host. Set the viewport, appearance and display scale to match the chosen device and the project's theme.

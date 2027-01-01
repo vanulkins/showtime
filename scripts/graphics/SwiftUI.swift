@@ -20,6 +20,15 @@ public struct EnvironmentValues {
         GroupContent(elements:views)
     }
     public static func buildBlock<V: View>(_ v: V) -> V { v }
+    public static func buildOptional<C: View>(_ component: C?) -> OptionalContent<C> {
+        OptionalContent(content:component)
+    }
+    public static func buildEither<T: View, F: View>(first component: T) -> ConditionalContent<T,F> {
+        ConditionalContent(storage:.first(component))
+    }
+    public static func buildEither<T: View, F: View>(second component: F) -> ConditionalContent<T,F> {
+        ConditionalContent(storage:.second(component))
+    }
 }
 public protocol View {
     associatedtype Body: View
@@ -27,7 +36,18 @@ public protocol View {
     func stMakeView() -> UIView
 }
 public extension View {
-    func stMakeView() -> UIView { body.stMakeView() }
+    func stMakeView() -> UIView {
+        guard let host=HostSurface.stBuilding else { return body.stMakeView() }
+        host.stPush(String(reflecting:type(of:self)))
+        defer { host.stPop() }
+        let path=host.stPath
+        for (index, child) in Mirror(reflecting:self).children.enumerated() {
+            if let state=child.value as? STStateProperty {
+                state.stBind(to:host,key:path+"."+(child.label ?? "_\(index)"))
+            }
+        }
+        return body.stMakeView()
+    }
     func mask<M: View>(@ViewBuilder _ build: () -> M) -> MaskedView<Self,M> {
         MaskedView(source:self, mask:build())
     }
@@ -129,18 +149,42 @@ public struct LinearGradient: View {
         return view
     }
 }
+private protocol STStateProperty {
+    func stBind(to host:HostSurface,key:String)
+}
+private final class EmptySurface: UIView {
+    override var intrinsicContentSize:CGSize { .zero }
+}
 private final class HostSurface: UIView {
-    static weak var current:HostSurface?
+    static weak var stBuilding:HostSurface?
     var refresh:(()->UIView)?
     var dirty=false
     var inset:CGFloat=0
+    fileprivate var stateSlots:[String:Any]=[:]
+    private var visitedStateKeys=Set<String>()
+    private var viewPath:[String]=[]
+    fileprivate var stPath:String { viewPath.joined(separator:"/") }
+    fileprivate func stPush(_ name:String) { viewPath.append(name) }
+    fileprivate func stPop() { if !viewPath.isEmpty { viewPath.removeLast() } }
+    fileprivate func stValue(for key:String) -> Any? { stateSlots[key] }
+    fileprivate func stVisit(_ key:String) { visitedStateKeys.insert(key) }
+    fileprivate func stWrite(_ key:String,_ value:Any) { stateSlots[key]=value }
+    static func stWithPath<T>(_ name:String,_ build:()->T) -> T {
+        guard let host=stBuilding else { return build() }
+        host.stPush(name)
+        defer { host.stPop() }
+        return build()
+    }
     func rebuild() {
         guard let refresh else { return }
         dirty=false
-        let outer=Self.current
-        Self.current=self
-        defer { Self.current=outer }
+        let outer=Self.stBuilding
+        Self.stBuilding=self
+        defer { Self.stBuilding=outer }
+        viewPath.removeAll()
+        visitedStateKeys.removeAll()
         let result=refresh()
+        stateSlots=stateSlots.filter { visitedStateKeys.contains($0.key) }
         for v in subviews { v.removeFromSuperview() }
         addSubview(result)
     }
@@ -285,6 +329,27 @@ public struct Image: View {
     }
 }
 
+public struct EmptyView: View {
+    public init() {}
+    public var body:Self { self }
+    public func stMakeView()->UIView { EmptySurface() }
+}
+public struct OptionalContent<Content:View>:View {
+    let content:Content?
+    public var body:Self { self }
+    public func stMakeView()->UIView { content?.stMakeView() ?? EmptySurface() }
+}
+public struct ConditionalContent<TrueContent:View,FalseContent:View>:View {
+    enum Storage { case first(TrueContent), second(FalseContent) }
+    let storage:Storage
+    public var body:Self { self }
+    public func stMakeView()->UIView {
+        switch storage {
+        case .first(let content): return content.stMakeView()
+        case .second(let content): return content.stMakeView()
+        }
+    }
+}
 public struct GroupContent: View {
     let elements: [any View]
     public var body:Self { self }
@@ -300,7 +365,9 @@ private final class StackSurface: UIView {
         self.alignment=alignment
         self.gap=spacing ?? 8
         super.init(frame:.zero)
-        for child in children { addSubview(child.stMakeView()) }
+        for (index, child) in children.enumerated() {
+            addSubview(HostSurface.stWithPath("\(index)") { child.stMakeView() })
+        }
     }
     required init?(coder:NSCoder) { return nil }
     private func length(_ axis: Bool)->CGFloat {
@@ -376,6 +443,7 @@ public struct Spacer:View {
     private final class Storage {
         var value:Value
         weak var host:HostSurface?
+        var key:String?
         init(_ value:Value) { self.value=value }
     }
     private let storage:Storage
@@ -383,15 +451,45 @@ public struct Spacer:View {
     public init(initialValue:Value) { storage=Storage(initialValue) }
     public var wrappedValue:Value {
         get {
-            if let current=HostSurface.current { storage.host=current }
+            if storage.host == nil, let current=HostSurface.stBuilding { storage.host=current }
             return storage.value
         }
         nonmutating set {
             storage.value=newValue
-            storage.host?.dirty=true
-            storage.host?.setNeedsLayout()
+            if let host=storage.host {
+                if let key=storage.key { host.stWrite(key,newValue) }
+                host.dirty=true
+                host.setNeedsLayout()
+            }
         }
     }
+    public var projectedValue:Binding<Value> {
+        Binding(get:{ wrappedValue },set:{ wrappedValue=$0 })
+    }
+}
+extension State:STStateProperty {
+    fileprivate func stBind(to host:HostSurface,key:String) {
+        if let saved=host.stValue(for:key) as? Value {
+            storage.value=saved
+        } else {
+            host.stWrite(key,storage.value)
+        }
+        storage.host=host
+        storage.key=key
+        host.stVisit(key)
+    }
+}
+@propertyWrapper public struct Binding<Value> {
+    private let getter:()->Value
+    private let setter:(Value)->Void
+    public init(get:@escaping ()->Value,set:@escaping (Value)->Void) {
+        getter=get; setter=set
+    }
+    public var wrappedValue:Value {
+        get { getter() }
+        nonmutating set { setter(newValue) }
+    }
+    public var projectedValue:Binding<Value> { self }
 }
 private final class PressSurface: UIControl {
     override var intrinsicContentSize: CGSize { subviews[0].intrinsicContentSize }
