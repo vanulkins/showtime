@@ -55,11 +55,11 @@ def valid_box(box):
 class Scene:
     def __init__(self, plan, folder):
         self.scale = plan.get("scale", 3)
-        if type(self.scale) is not int or not 1 <= self.scale <= 4:
-            raise ValueError("scale must be an integer from 1 to 4")
+        if type(self.scale) is not int or not 1 <= self.scale <= 6:
+            raise ValueError("scale must be an integer from 1 to 6")
         self.size = tuple(v*self.scale for v in plan["viewport"])
-        if math.prod(self.size) > 6000000:
-            raise ValueError("Screen exceeds 6 MP. Use the actual portrait viewport and pixel ratio")
+        if math.prod(self.size) > 16000000:
+            raise ValueError("Screen exceeds 16 MP. Use the actual portrait viewport and pixel ratio")
         self.count = plan["frames"]
         self.background = plan.get("background", "#ffffff")
         self.layers = plan["layers"]
