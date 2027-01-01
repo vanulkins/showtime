@@ -132,6 +132,12 @@ public final class UIImage {
         return CGSize(width:CGFloat(img.width)/scale,height:CGFloat(img.height)/scale)
     }
     public private(set) var renderingMode: RenderingMode = .automatic
+    public init() {
+        self.cgImage = nil
+        self.scale = 1
+        imageOrientation = .up
+        name = ""
+    }
     public init(cgImage:CGImage,scale:CGFloat = 1,orientation:Orientation = .up) {
         self.cgImage = cgImage
         self.scale = scale

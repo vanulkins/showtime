@@ -7,6 +7,55 @@ public let kCTForegroundColorFromContextAttributeName = "CTForegroundColorFromCo
 public let kCTFontAttributeName = "NSFont"
 public let kCTForegroundColorAttributeName = "NSColor"
 public let kCTKernAttributeName = "NSKern"
+public let kCTRunDelegateAttributeName = "CTRunDelegate"
+public let kCTRunDelegateVersion1: CFIndex = 1
+public let kCTRunDelegateCurrentVersion: CFIndex = kCTRunDelegateVersion1
+
+public struct CTRunDelegateCallbacks {
+    public var version: CFIndex
+    public var dealloc: (UnsafeMutableRawPointer) -> Void
+    public var getAscent: (UnsafeMutableRawPointer) -> CGFloat
+    public var getDescent: (UnsafeMutableRawPointer) -> CGFloat
+    public var getWidth: (UnsafeMutableRawPointer) -> CGFloat
+
+    public init(
+        version: CFIndex,
+        dealloc: @escaping (UnsafeMutableRawPointer) -> Void,
+        getAscent: @escaping (UnsafeMutableRawPointer) -> CGFloat,
+        getDescent: @escaping (UnsafeMutableRawPointer) -> CGFloat,
+        getWidth: @escaping (UnsafeMutableRawPointer) -> CGFloat
+    ) {
+        self.version = version
+        self.dealloc = dealloc
+        self.getAscent = getAscent
+        self.getDescent = getDescent
+        self.getWidth = getWidth
+    }
+}
+
+public final class CTRunDelegate: NSObject {
+    fileprivate let callbacks: CTRunDelegateCallbacks
+    fileprivate let refCon: UnsafeMutableRawPointer?
+
+    fileprivate init(callbacks: CTRunDelegateCallbacks, refCon: UnsafeMutableRawPointer?) {
+        self.callbacks = callbacks
+        self.refCon = refCon
+    }
+
+    deinit {
+        if let refCon = self.refCon {
+            callbacks.dealloc(refCon)
+        }
+    }
+}
+
+public func CTRunDelegateCreate(_ callbacks: UnsafePointer<CTRunDelegateCallbacks>, _ refCon: UnsafeMutableRawPointer?) -> CTRunDelegate? {
+    CTRunDelegate(callbacks: callbacks.pointee, refCon: refCon)
+}
+
+public func CTRunDelegateGetRefCon(_ runDelegate: CTRunDelegate) -> UnsafeMutableRawPointer? {
+    runDelegate.refCon
+}
 
 public protocol STForeground {
     var cgColor: CGColor { get }
