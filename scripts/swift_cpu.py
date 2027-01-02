@@ -426,6 +426,27 @@ def draw(tree, scale, repo, assets, fonts, used):
                         im = ImageOps.fit(im, size, method=Image.Resampling.LANCZOS)
                     elif node["mode"] == "scaleAspectFit":
                         im = ImageOps.contain(im, size, method=Image.Resampling.LANCZOS)
+                    elif node["mode"] == "center":
+                        natural = node.get("imageSize")
+                        if natural:
+                            target = (
+                                max(1, round(natural[0] * scale)),
+                                max(1, round(natural[1] * scale)),
+                            )
+                            if target != im.size:
+                                im = im.resize(target, Image.Resampling.LANCZOS)
+                        centered = Image.new("RGBA", size, (0, 0, 0, 0))
+                        dx = (width - im.width) // 2
+                        dy = (height - im.height) // 2
+                        sx0, sy0 = max(0, -dx), max(0, -dy)
+                        sx1 = min(im.width, width - dx)
+                        sy1 = min(im.height, height - dy)
+                        if sx1 > sx0 and sy1 > sy0:
+                            centered.alpha_composite(
+                                im.crop((sx0, sy0, sx1, sy1)),
+                                (max(0, dx), max(0, dy)),
+                            )
+                        im = centered
                     else:
                         im = im.resize(size, Image.Resampling.LANCZOS)
                 elif suffix == ".pdf" and node["mode"] in (

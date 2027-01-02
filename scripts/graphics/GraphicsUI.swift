@@ -234,8 +234,11 @@ public final class UIImage {
     public func draw(at point:CGPoint) { draw(in:CGRect(origin:point,size:size)) }
 }
 public final class UIBezierPath {
-    private let path = CGMutablePath()
-    public var cgPath: CGPath { path }
+    private var path = CGMutablePath()
+    public var cgPath: CGPath {
+        get { path }
+        set { path = newValue.mutableCopy() ?? CGMutablePath() }
+    }
     public var lineWidth: CGFloat = 1
     public init() {}
     public init(roundedRect r:CGRect,cornerRadius c:CGFloat) {
@@ -259,6 +262,26 @@ public final class UIBezierPath {
 extension UIView {
     func stRasterized() -> Data? { stRasterized(layer.stPresentation()) }
     func stRasterized(_ layer:CALayer) -> Data? { stContent(layer)?.pngData() }
+    private func stContentRect(_ imageSize:CGSize, in bounds:CGRect) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0 else { return bounds }
+        switch contentMode {
+        case .center:
+            return CGRect(x:bounds.midX-imageSize.width/2,y:bounds.midY-imageSize.height/2,
+                width:imageSize.width,height:imageSize.height)
+        case .scaleAspectFit, .scaleAspectFill:
+            let ratio: CGFloat
+            if contentMode == .scaleAspectFill {
+                ratio = max(bounds.width/imageSize.width,bounds.height/imageSize.height)
+            } else {
+                ratio = min(bounds.width/imageSize.width,bounds.height/imageSize.height)
+            }
+            let size = CGSize(width:imageSize.width*ratio,height:imageSize.height*ratio)
+            return CGRect(x:bounds.midX-size.width/2,y:bounds.midY-size.height/2,
+                width:size.width,height:size.height)
+        default:
+            return bounds
+        }
+    }
     func stContent(_ layer:CALayer) -> CGImage? {
         let bounds=layer.bounds, alpha=layer.opacity, isHidden=layer.isHidden
         let scale = UIScreen.main.scale
@@ -279,7 +302,7 @@ extension UIView {
                     bottom:(1-c.maxY)*sz.height,right:(1-c.maxX)*sz.width)
                 picture = picture.resizableImage(withCapInsets:caps)
             }
-            picture.draw(in:bounds)
+            picture.draw(in:stContentRect(picture.size,in:bounds))
             if let tint = layer.stLayerTintColor {
                 ctx.saveGState()
                 ctx.setBlendMode(.sourceIn)
@@ -291,7 +314,9 @@ extension UIView {
         layer.draw(in:ctx)
         draw(bounds)
         stOwner?.stDraw(bounds)
-        if let image = (self as? UIImageView)?.stDisplayImage, image.name.isEmpty { image.draw(in:bounds) }
+        if let image = (self as? UIImageView)?.stDisplayImage, image.name.isEmpty {
+            image.draw(in:stContentRect(image.size,in:bounds))
+        }
         return ctx.hasDrawing ? ctx.makeImage() : nil
     }
 }
@@ -480,6 +505,29 @@ public extension CALayer {
     }
     func convert(_ r:CGRect,from other:CALayer?)->CGRect {
         r.applying((other?.stGlobalMatrix ?? .identity).concatenating(stGlobalMatrix.inverted()))
+    }
+    func stMaskNode(in bounds:CGRect) -> [String:Any] {
+        if stView == nil, let png = stMaskRaster(in:bounds) {
+            return ["type":String(describing:type(of:self)),
+                    "frame":[bounds.minX,bounds.minY,bounds.width,bounds.height],
+                    "alpha":CGFloat(opacity),"hidden":isHidden,"clip":false,"radius":CGFloat(0),
+                    "border":CGFloat(0),"origin":[CGFloat(0),CGFloat(0)],"children":[],
+                    "raster":png.base64EncodedString()]
+        }
+        return stNode()
+    }
+    private func stMaskRaster(in bounds:CGRect) -> Data? {
+        guard let shape = self as? CAShapeLayer, let path = shape.path, !path.isEmpty else { return nil }
+        let scale = UIScreen.main.scale
+        guard !bounds.isEmpty, scale > 0 else { return nil }
+        let w = (bounds.width*scale).rounded(.up), h = (bounds.height*scale).rounded(.up)
+        guard w.isFinite, h.isFinite, max(w,h) <= 16384, w*h <= 12000000,
+              let ctx = CGContext(stWidth:Int(w),height:Int(h)) else { return nil }
+        ctx.scaleBy(x:scale,y:scale)
+        ctx.translateBy(x:-bounds.minX,y:-bounds.minY)
+        ctx.concatenate(stLocalMatrix)
+        shape.draw(in:ctx)
+        return ctx.hasDrawing ? ctx.makeImage()?.pngData() : nil
     }
     func render(in context:CGContext) { stRender(context,1) }
     private func stRender(_ ctx:CGContext,_ parentAlpha:CGFloat) {

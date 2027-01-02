@@ -379,6 +379,19 @@ open class UIView: UIResponder, STAssociated {
     var alpha: CGFloat = 1
     #endif
     open var isUserInteractionEnabled = true
+    public enum ContentMode: String { case scaleToFill, scaleAspectFit, scaleAspectFill, center }
+    public var contentMode: ContentMode = .scaleToFill {
+        didSet {
+            #if ST_GRAPHICS
+            switch contentMode {
+            case .scaleToFill: layer.contentsGravity = .resize
+            case .scaleAspectFit: layer.contentsGravity = .resizeAspect
+            case .scaleAspectFill: layer.contentsGravity = .resizeAspectFill
+            case .center: layer.contentsGravity = .center
+            }
+            #endif
+        }
+    }
     var tag = 0
     private(set) var subviews: [UIView] = []
     private(set) weak var superview: UIView?
@@ -607,7 +620,7 @@ open class UIView: UIResponder, STAssociated {
         if t.m14 != 0 || t.m24 != 0 || t.m44 != 1 {
             node["projection"]=[t.m11,t.m12,t.m21,t.m22,t.m41,t.m42,t.m14,t.m24,t.m44]
         }
-        if let mask=layer.mask { node["mask"]=mask.stNode() }
+        if let mask=layer.mask { node["mask"]=mask.stMaskNode(in:bounds) }
         if let c=layer.shadowColor, layer.shadowOpacity>0 {
             node["shadow"]=[layer.shadowOffset.width,layer.shadowOffset.height,layer.shadowRadius,CGFloat(layer.shadowOpacity)] + c.rgba
         }
@@ -644,10 +657,13 @@ open class UIView: UIResponder, STAssociated {
             node["weight"] = field.font.weight.rawValue
             node["alignment"] = field.textAlignment.rawValue
         }
-        if let image = self as? UIImageView, let name = image.stDisplayImage?.name, !name.isEmpty {
+        if let image = self as? UIImageView, let display = image.stDisplayImage, !display.name.isEmpty {
             node["tint"] = image.tintColor?.rgba
-            node["asset"] = name
+            node["asset"] = display.name
             node["mode"] = image.contentMode.rawValue
+            #if ST_GRAPHICS
+            node["imageSize"] = [display.size.width, display.size.height]
+            #endif
         }
         return node
     }
@@ -731,10 +747,8 @@ struct UIImage {
 }
 #endif
 class UIImageView: UIView {
-    enum ContentMode: String { case scaleToFill, scaleAspectFit, scaleAspectFill, center }
     override init(frame: CGRect = .zero) { super.init(frame:frame); isUserInteractionEnabled = false }
     required init?(coder: NSCoder) { fatalError() }
-    var contentMode = ContentMode.scaleToFill
     var image: UIImage?
     #if !ST_GRAPHICS
     var tintColor: UIColor?

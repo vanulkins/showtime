@@ -125,10 +125,19 @@ open class ASDisplayNode: STBackingNode, Hashable, STAssociated {
     }
     public func setNeedsDisplay() { view.setNeedsDisplay() }
     #endif
+    private var stRequestedContentMode: UIView.ContentMode?
+    public var contentMode: UIView.ContentMode {
+        get { backing?.contentMode ?? stRequestedContentMode ?? .scaleToFill }
+        set {
+            stRequestedContentMode = newValue
+            backing?.contentMode = newValue
+        }
+    }
     var isNodeLoaded: Bool { backing != nil }
     open var view: UIView {
         if let v = backing { return v }
         let v = make()
+        if let mode = stRequestedContentMode { v.contentMode = mode }
         backing = v
         v.stOwner = self
         didLoad()

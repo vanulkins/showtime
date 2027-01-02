@@ -639,3 +639,158 @@ stSample("display-image-node", root)
             swift_cpu.render(repo, spec, root / "run", host, True)
             with Image.open(root / "run/ui-sources/display-image-node.png") as im:
                 self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))
+
+    @unittest.skipUnless(
+        sys.platform == "linux"
+        and (
+            shutil.which("swift")
+            or (Path.home() / ".local/opt/showtime-swift/bin/swift").exists()
+        ),
+        "requires Linux Swift toolchain",
+    )
+    def test_bezier_path_setter_and_shape_layer_mask(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            url = "https://example.org/ui"
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(root), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            git("remote", "add", "origin", url)
+            (root / "Marker.swift").write_text("import UIKit\n")
+            git("add", "Marker.swift")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "Marker",
+            )
+            host = root / "Host.swift"
+            host.write_text("""
+import UIKit
+let root = UIView(frame: CGRect(x: 0, y: 0, width: 20, height: 10))
+root.backgroundColor = .blue
+let shapePath = CGMutablePath()
+shapePath.addRect(CGRect(x: 0, y: 0, width: 10, height: 10))
+let bezier = UIBezierPath()
+bezier.move(to: CGPoint(x: 15, y: 5))
+bezier.addLine(to: CGPoint(x: 19, y: 5))
+bezier.cgPath = shapePath
+precondition(bezier.cgPath.boundingBox == CGRect(x: 0, y: 0, width: 10, height: 10))
+let left = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+left.backgroundColor = .red
+let leftMask = CAShapeLayer()
+leftMask.path = bezier.cgPath
+left.layer.mask = leftMask
+root.addSubview(left)
+let right = UIView(frame: CGRect(x: 10, y: 0, width: 10, height: 10))
+right.backgroundColor = .red
+let rightMask = CAShapeLayer()
+rightMask.path = UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: 10, height: 10), cornerRadius: 5).cgPath
+right.layer.mask = rightMask
+root.addSubview(right)
+stSample("masked", root)
+""")
+            spec = dict(
+                app="UI",
+                repository=url,
+                viewport=[20, 10],
+                scale=1,
+                graphics=True,
+                sources=["Marker.swift"],
+                lowerControls=True,
+            )
+            repo = swift_cpu.Checkout(root, url, git("rev-parse", "HEAD"))
+            swift_cpu.render(repo, spec, root / "run", host, True)
+            with Image.open(root / "run/ui-sources/masked.png") as im:
+                self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))
+                self.assertEqual(im.getpixel((15, 5))[:3], (255, 0, 0))
+                self.assertEqual(im.getpixel((10, 0))[:3], (0, 0, 255))
+                self.assertEqual(im.getpixel((10, 9))[:3], (0, 0, 255))
+
+    @unittest.skipUnless(
+        sys.platform == "linux"
+        and (
+            shutil.which("swift")
+            or (Path.home() / ".local/opt/showtime-swift/bin/swift").exists()
+        ),
+        "requires Linux Swift toolchain",
+    )
+    def test_display_image_node_content_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            url = "https://example.org/ui"
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(root), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            git("remote", "add", "origin", url)
+            (root / "Node.swift").write_text("""
+import UIKit
+import AsyncDisplayKit
+open class ASImageNode: ASDisplayNode {
+    public override init() {
+        super.init()
+    }
+}
+""")
+            Image.new("RGB", (4, 4), "red").save(root / "dot.png")
+            git("add", "Node.swift", "dot.png")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "Node",
+            )
+            host = root / "Host.swift"
+            host.write_text("""
+import Display
+let root = UIView(frame: CGRect(x: 0, y: 0, width: 20, height: 10))
+root.backgroundColor = .blue
+let node = ASImageNode()
+node.contentMode = .center
+precondition(node.contentMode == .center)
+let image = UIImage(named: "dot")!
+node.contents = image.cgImage
+node.contentsScale = image.scale
+let view = node.view
+precondition(view.contentMode == .center)
+view.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
+root.addSubview(view)
+let icon = UIImageView()
+icon.frame = CGRect(x: 10, y: 0, width: 10, height: 10)
+icon.backgroundColor = .blue
+icon.contentMode = .center
+icon.image = image
+root.addSubview(icon)
+stSample("node-content-mode", root)
+""")
+            spec = dict(
+                app="UI",
+                repository=url,
+                viewport=[20, 10],
+                scale=1,
+                graphics=True,
+                sources=[],
+                libraries={"Display": ["Node.swift"]},
+                assets={"dot": "dot.png"},
+            )
+            repo = swift_cpu.Checkout(root, url, git("rev-parse", "HEAD"))
+            swift_cpu.render(repo, spec, root / "run", host, True)
+            with Image.open(root / "run/ui-sources/node-content-mode.png") as im:
+                self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))
+                self.assertEqual(im.getpixel((1, 1))[:3], (0, 0, 255))
+                self.assertEqual(im.getpixel((15, 5))[:3], (255, 0, 0))
+                self.assertEqual(im.getpixel((11, 1))[:3], (0, 0, 255))
