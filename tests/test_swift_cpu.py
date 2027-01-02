@@ -467,6 +467,25 @@ func probeDelegateAttribute() -> Bool {
     return stored === delegate && CTRunDelegateGetRefCon(stored!) == marker
 }
 precondition(probeDelegateAttribute())
+func probeDelegateRuns() -> Bool {
+    var callbacks = CTRunDelegateCallbacks(
+        version: kCTRunDelegateCurrentVersion,
+        dealloc: { _ in },
+        getAscent: { _ in 11.0 },
+        getDescent: { _ in -3.0 },
+        getWidth: { _ in 24.0 }
+    )
+    let marker1 = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
+    let marker2 = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
+    let first = CTRunDelegateCreate(&callbacks, marker1)!
+    let second = CTRunDelegateCreate(&callbacks, marker2)!
+    let key = NSAttributedString.Key(kCTRunDelegateAttributeName)
+    let result = NSMutableAttributedString()
+    result.append(NSAttributedString(string: "a", attributes: [key: first]))
+    result.append(NSAttributedString(string: "b", attributes: [key: second]))
+    return result.string == "ab"
+}
+precondition(probeDelegateRuns())
 """)
             spec = dict(
                 app="UI",
@@ -480,3 +499,143 @@ precondition(probeDelegateAttribute())
             swift_cpu.render(repo, spec, root / "run", host, True)
             output = json.loads((root / "run/ui-sources/layout.json").read_text())
             self.assertIn("start", output["frames"])
+
+    @unittest.skipUnless(
+        sys.platform == "linux"
+        and (
+            shutil.which("swift")
+            or (Path.home() / ".local/opt/showtime-swift/bin/swift").exists()
+        ),
+        "requires Linux Swift toolchain",
+    )
+    def test_attributed_string_paragraph_styles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            url = "https://example.org/ui"
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(root), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            git("remote", "add", "origin", url)
+            (root / "Marker.swift").write_text("import UIKit\n")
+            git("add", "Marker.swift")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "Marker",
+            )
+            host = root / "Host.swift"
+            host.write_text("""
+import UIKit
+func style() -> NSMutableParagraphStyle {
+    let value = NSMutableParagraphStyle()
+    value.alignment = .center
+    return value
+}
+let font = UIFont.systemFont(ofSize: 13)
+let color = UIColor(rgb: 0xffffff)
+let first = NSAttributedString(
+    string: "first ",
+    attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style()]
+)
+let second = NSAttributedString(
+    string: "second",
+    attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style()]
+)
+let result = NSMutableAttributedString()
+result.append(first)
+result.append(second)
+precondition(result.string == "first second" && result.length == 12)
+let paragraph = result.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+precondition(paragraph?.alignment == .center)
+let root = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+root.backgroundColor = .white
+let box = UIView(frame: CGRect(x: 1, y: 1, width: 8, height: 8))
+box.backgroundColor = result.length == 12 ? .red : .blue
+root.addSubview(box)
+stSample("paragraph", root)
+""")
+            spec = dict(
+                app="UI",
+                repository=url,
+                viewport=[10, 10],
+                scale=1,
+                sources=["Marker.swift"],
+                lowerControls=True,
+            )
+            repo = swift_cpu.Checkout(root, url, git("rev-parse", "HEAD"))
+            swift_cpu.render(repo, spec, root / "run", host, True)
+            with Image.open(root / "run/ui-sources/paragraph.png") as im:
+                self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))
+
+    @unittest.skipUnless(
+        sys.platform == "linux"
+        and (
+            shutil.which("swift")
+            or (Path.home() / ".local/opt/showtime-swift/bin/swift").exists()
+        ),
+        "requires Linux Swift toolchain",
+    )
+    def test_display_image_node_is_unambiguous(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            url = "https://example.org/ui"
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(root), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            git("remote", "add", "origin", url)
+            (root / "Node.swift").write_text("""
+import UIKit
+import AsyncDisplayKit
+open class ASImageNode: ASDisplayNode {
+    public var image: UIImage?
+    public override init() {
+        super.init(viewBlock: { UIImageView() })
+    }
+}
+""")
+            git("add", "Node.swift")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "Node",
+            )
+            host = root / "Host.swift"
+            host.write_text("""
+import Display
+let root = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+root.backgroundColor = .white
+let node = ASImageNode()
+node.frame = CGRect(x: 1, y: 1, width: 8, height: 8)
+node.backgroundColor = .red
+root.addSubview(node.view)
+stSample("display-image-node", root)
+""")
+            spec = dict(
+                app="UI",
+                repository=url,
+                viewport=[10, 10],
+                scale=1,
+                graphics=True,
+                sources=[],
+                libraries={"Display": ["Node.swift"]},
+            )
+            repo = swift_cpu.Checkout(root, url, git("rev-parse", "HEAD"))
+            swift_cpu.render(repo, spec, root / "run", host, True)
+            with Image.open(root / "run/ui-sources/display-image-node.png") as im:
+                self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))

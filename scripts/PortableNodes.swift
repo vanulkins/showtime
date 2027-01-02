@@ -193,6 +193,7 @@ open class ASDisplayNode: STBackingNode, Hashable, STAssociated {
     public func setNeedsLayout() { view.setNeedsLayout() }
     func layoutIfNeeded() { view.layoutIfNeeded() }
 }
+#if !ST_NO_ASIMAGENODE
 class ASImageNode: ASDisplayNode {
     override init() { super.init(viewBlock: { UIImageView() }) }
     var image: UIImage? {
@@ -200,6 +201,7 @@ class ASImageNode: ASDisplayNode {
         set { (view as! UIImageView).image = newValue }
     }
 }
+#endif
 open class ASScrollNode: ASDisplayNode {
     public override init() { super.init(viewBlock: { UIScrollView() }) }
     public override var view:UIScrollView { super.view as! UIScrollView }

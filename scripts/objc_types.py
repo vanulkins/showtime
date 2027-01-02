@@ -148,7 +148,7 @@ def initializer(module, cls, method, types, enums):
     return declaration + ";", implementation, swift
 
 
-def generate(module, records, enums=None, references=None):
+def generate(module, records, enums=None, references=None, required=()):
     interfaces = {
         r["name"]: r["superclass"]
         for r in records
@@ -169,12 +169,44 @@ def generate(module, records, enums=None, references=None):
                 candidates[name] = parent
                 changed = True
     if references is not None:
-        selected = {name for name in candidates if name in references}
-        for name in list(selected):
-            parent = candidates.get(name)
-            while parent in candidates:
-                selected.add(parent)
-                parent = candidates.get(parent)
+        selected = {
+            name
+            for name in candidates
+            if name in references or name in required
+        }
+        def classes_in(value):
+            base, _ = split_type(value)
+            return {
+                word
+                for word in re.findall(r"[A-Za-z_]\w*", base)
+                if word in candidates
+            }
+        changed = True
+        while changed:
+            changed = False
+            for name in list(selected):
+                parent = candidates.get(name)
+                while parent in candidates:
+                    if parent not in selected:
+                        selected.add(parent)
+                        changed = True
+                    parent = candidates.get(parent)
+                owner = name
+                for record in records:
+                    if record.get("receiver", record.get("parent")) != owner:
+                        continue
+                    if record["kind"] not in (14, 16, 17):
+                        continue
+                    dependencies = set()
+                    for key in ("type", "result"):
+                        if record.get(key):
+                            dependencies |= classes_in(record[key])
+                    for value in record.get("args", []):
+                        dependencies |= classes_in(value)
+                    for dependency in dependencies:
+                        if dependency not in selected:
+                            selected.add(dependency)
+                            changed = True
         types = {
             identifier(name): candidates[name]
             for name in candidates

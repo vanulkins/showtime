@@ -163,11 +163,23 @@ def compile_modules(swift, folder, env, inputs, lower, graphics=False, static_li
     libs = ["-lSTNative"] if (folder / "libSTNative.so").exists() else []
     if graphics:
         libs.append("-lSTGraphics")
+    custom_image_node = any(
+        re.search(
+            r"(?m)^[ \t]*(?:(?:public|final|internal|open|private|fileprivate)\s+)*"
+            r"class\s+ASImageNode\b",
+            body,
+        )
+        for sources in inputs.values()
+        for body in sources
+    )
     for module, paths in framework_files.items():
         files = [str(path.resolve()) for path in paths]
         if module == "UIKit" and (folder / "Objects.swift").exists():
             files.append("Objects.swift")
-        compiler.library(module, files, libs, ["-D", "ST_SEPARATE_MODULES"])
+        extra_flags = ["-D", "ST_SEPARATE_MODULES"]
+        if module == "AsyncDisplayKit" and custom_image_node:
+            extra_flags.extend(["-D", "ST_NO_ASIMAGENODE"])
+        compiler.library(module, files, libs, extra_flags)
         libs.append("-l" + module)
     for module, files in inputs.items():
         paths = []

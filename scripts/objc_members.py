@@ -696,13 +696,13 @@ def class_method_code(module, r, enums, classes):
     return decl + ";", implementation, swift, ""
 
 
-def generate(module, records, references=None):
+def generate(module, records, references=None, required=()):
     enums = enum_types(records)
     callbacks = string_callbacks(records)
     import objc_types
 
     classes, initializers, init_names = objc_types.generate(
-        module, records, enums, references
+        module, records, enums, references, required
     )
     views, native_entries = view_types(module, records)
     records = [

@@ -361,8 +361,24 @@ def build(repo, modules, folder, hashes, env, consumers=None, static_libraries=(
             public.append(h)
             impl.append(m)
             swift_modules[name][0] += "\n" + s
+            required = set()
+            if references is not None:
+                interfaces = {
+                    r["name"] for r in declarations if r["kind"] == 11
+                }
+                for entry in imports:
+                    record, owner = entry[0], entry[1]
+                    required.add(owner)
+                    for typ in [record.get("result"), *record.get("args", [])]:
+                        if typ:
+                            required.update(
+                                word
+                                for word in re.findall(r"[A-Za-z_]\w*", typ)
+                                if word in interfaces
+                            )
+                required &= interfaces
             h, m, s, reported, unsupported = objc_members.generate(
-                name, declarations, references
+                name, declarations, references, required
             )
             reports[name].update(members=reported, unboundMembers=unsupported)
             public.append(h)

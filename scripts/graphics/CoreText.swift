@@ -33,7 +33,7 @@ public struct CTRunDelegateCallbacks {
     }
 }
 
-public final class CTRunDelegate: NSObject {
+public final class CTRunDelegate {
     fileprivate let callbacks: CTRunDelegateCallbacks
     fileprivate let refCon: UnsafeMutableRawPointer?
 

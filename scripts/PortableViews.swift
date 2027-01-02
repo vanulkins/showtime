@@ -669,7 +669,7 @@ public struct UIFont: Equatable {
 #endif
 public enum NSTextAlignment: String { case left, right, center, natural, justified }
 #if os(Linux)
-public class NSParagraphStyle: NSObject {
+public class NSParagraphStyle {
     public fileprivate(set) var alignment: NSTextAlignment = .natural
     public fileprivate(set) var headIndent: CGFloat = 0
 }

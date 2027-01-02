@@ -437,3 +437,112 @@ stSample("typed", root)
             self.assertIn("typed", output["frames"])
             with Image.open(path / "run/ui-sources/typed.png") as im:
                 self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))
+
+    @unittest.skipUnless(
+        sys.platform == "linux"
+        and (PREFIX / "include/Foundation/Foundation.h").exists(),
+        "requires GNUstep with libobjc2",
+    )
+    def test_returned_class_is_emitted_without_explicit_reference(self):
+        header = """#import <Foundation/Foundation.h>
+@interface ProbeMeta : NSObject
+@property (nonatomic, strong, readonly) NSString * _Nonnull label;
+- (instancetype _Nonnull)initWithLabel:(NSString * _Nonnull)label;
+@end
+@interface ProbeValue : NSObject
+@property (nonatomic, strong, readonly) NSString * _Nonnull text;
+@property (nonatomic, strong, readonly) ProbeMeta * _Nonnull meta;
+- (instancetype _Nonnull)initWithText:(NSString * _Nonnull)text
+                                 meta:(ProbeMeta * _Nonnull)meta;
+@end
+@interface ProbeHolder : NSObject
+- (instancetype)init;
+@end
+ProbeValue * _Nonnull ProbeHolderFetch(ProbeHolder * _Nonnull self)
+    __attribute__((__swift_name__("ProbeHolder.fetch(self:)")));
+"""
+        source = """#import "Probe.h"
+@implementation ProbeMeta
+- (instancetype)initWithLabel:(NSString *)label {
+    self = [super init];
+    if (self) {
+        _label = [label copy];
+    }
+    return self;
+}
+@end
+@implementation ProbeValue
+- (instancetype)initWithText:(NSString *)text meta:(ProbeMeta *)meta {
+    self = [super init];
+    if (self) {
+        _text = [text copy];
+        _meta = meta;
+    }
+    return self;
+}
+@end
+@implementation ProbeHolder
+@end
+ProbeValue *ProbeHolderFetch(ProbeHolder *self) {
+    ProbeMeta *meta = [[ProbeMeta alloc] initWithLabel:@"meta"];
+    return [[ProbeValue alloc] initWithText:@"value" meta:meta];
+}
+"""
+        host = """
+import Probe
+let holder = ProbeHolder()
+let value = holder.fetch()
+precondition(value.text == "value")
+precondition(value.meta.label == "meta")
+let root = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+root.backgroundColor = .white
+let box = UIView(frame: CGRect(x: 1, y: 1, width: 8, height: 8))
+box.backgroundColor = value.meta.label == "meta" ? .red : .blue
+root.addSubview(box)
+stSample("returned", root)
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(path), *args], text=True
+                ).strip()
+
+            git("init", "-q")
+            url = "https://example.org/returned-probe"
+            git("remote", "add", "origin", url)
+            (path / "Probe.h").write_text(header)
+            (path / "Probe.m").write_text(source)
+            git("add", "Probe.h", "Probe.m")
+            git(
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.org",
+                "commit",
+                "-qm",
+                "Probe",
+            )
+            repo = swift_cpu.Checkout(path, url, git("rev-parse", "HEAD"))
+            host_path = path / "host.swift"
+            host_path.write_text(host)
+            spec = {
+                "app": "ReturnedProbe",
+                "repository": url,
+                "viewport": [10, 10],
+                "scale": 1,
+                "graphics": True,
+                "sources": [],
+                "objectiveC": {
+                    "Probe": {
+                        "files": ["Probe.h", "Probe.m"],
+                        "imports": ["Probe.h"],
+                        "include": ["."],
+                        "autoExport": True,
+                    }
+                },
+            }
+            swift_cpu.render(repo, spec, path / "run", host_path, True)
+            with Image.open(path / "run/ui-sources/returned.png") as im:
+                self.assertEqual(im.getpixel((5, 5))[:3], (255, 0, 0))
